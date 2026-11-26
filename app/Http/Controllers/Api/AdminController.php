@@ -10,6 +10,7 @@ use App\Models\Setting;
 use App\Models\AuditLog;
 use App\Models\Application;
 use App\Models\Document;
+use App\Services\AdminInvitationCodeService;
 use App\Services\HamletLocationService;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Auth;
@@ -722,6 +723,55 @@ class AdminController extends Controller
     // -------------------------------------------------------------------------
     // 3. PENGATURAN SISTEM & PARAMETER SCORING (SETTINGS)
     // -------------------------------------------------------------------------
+
+    /**
+     * Get the current administrator invitation code for subsequent admin registrations.
+     */
+    public function invitationCode(AdminInvitationCodeService $invitationCodes)
+    {
+        $info = $invitationCodes->getOrInitializeForAdmin();
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'code' => $info['code'],
+                'source' => $info['source'],
+                'updated_at' => $info['updated_at'],
+                'has_existing_admin' => $invitationCodes->hasExistingAdmin(),
+            ],
+        ]);
+    }
+
+    /**
+     * Generate a new random administrator invitation code.
+     */
+    public function regenerateInvitationCode(Request $request, AdminInvitationCodeService $invitationCodes)
+    {
+        $info = $invitationCodes->regenerate();
+
+        $actor = Auth::user();
+        AuditLog::create([
+            'user_id' => $actor?->id,
+            'actor_name' => $actor?->name ?? 'Administrator',
+            'action' => 'ADMIN_INVITATION_CODE_REGENERATED',
+            'entity_type' => Setting::class,
+            'old_values' => null,
+            'new_values' => ['setting' => AdminInvitationCodeService::SETTING_KEY, 'regenerated' => true],
+            'ip_address' => $request->ip(),
+            'user_agent' => $request->userAgent(),
+        ]);
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Kode undangan administrator baru berhasil dibuat secara acak.',
+            'data' => [
+                'code' => $info['code'],
+                'source' => $info['source'],
+                'updated_at' => $info['updated_at'],
+                'has_existing_admin' => $invitationCodes->hasExistingAdmin(),
+            ],
+        ]);
+    }
 
     /**
      * Get all settings grouped by category.

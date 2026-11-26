@@ -65,20 +65,13 @@ Analisis ini menguraikan fitur yang **belum diimplementasikan**, fitur yang **ma
 
 ### 2.3 Integrasi Gateway WhatsApp Live (*Live WhatsApp Gateway*)
 - **Kondisi Saat Ini**:
-  - Pengiriman pesan WhatsApp berjalan dalam **mode simulasi (*simulation mode*)**.
-  - Frontend memunculkan pop-up modal (`WhatsAppPreviewModal.jsx`) dan laci riwayat (`NotificationDrawer.jsx`).
-  - Backend memiliki konfigurasi Fonnte di `config/services.php`:
-    ```php
-    'whatsapp' => [
-        'url' => env('WHATSAPP_GATEWAY_URL', 'https://api.fonnte.com/send'),
-        'token' => env('WHATSAPP_API_TOKEN', 'mock_token_sapa_jarak_2026'),
-        'simulation' => env('WHATSAPP_SIMULATION_MODE', true),
-    ]
-    ```
+  - Backend mengirim pesan melalui endpoint Fonnte (`config/services.php`) menggunakan token dan konfigurasi dari environment.
+  - Mode simulasi hanya untuk `local`/`testing`; pesan simulasi ditandai `QUEUED` dan tidak dilaporkan sebagai terkirim.
+  - Pengiriman live memakai `multipart/form-data` dan dianggap diterima hanya jika HTTP sukses serta respons provider menyatakan `status: true`. Kegagalan gateway dicatat dan endpoint OTP mengembalikan HTTP 502.
+  - Perangkat WhatsApp Fonnte dan token produksi tetap harus disiapkan oleh administrator deployment.
 - **Fitur yang Belum Ada**:
-  - Kredensial akun resmi Fonnte / Twilio / Meta WhatsApp Cloud API dari Pemerintah Desa Jarak.
-  - Penanganan pesan gagal kirim (*Retry Mechanism & Dead Letter Queue*).
-  - Webhook penerima balasan pesan atau status terkirim/terbaca (*Delivery Receipt Webhook*).
+  - Retry otomatis / Dead Letter Queue untuk pesan gagal.
+  - Webhook penerima balasan pesan atau status terkirim/terbaca (*Delivery Receipt Webhook*); status `SENT` berarti gateway menerima permintaan, bukan konfirmasi bahwa pesan telah dibaca.
 
 ---
 

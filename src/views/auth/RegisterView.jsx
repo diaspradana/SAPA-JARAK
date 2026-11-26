@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
@@ -31,7 +31,7 @@ const initialForm = {
 };
 
 export default function RegisterView() {
-  const { register, setCurrentView, openLogin } = useApp();
+  const { register, fetchAdminRegistrationStatus, setCurrentView, openLogin } = useApp();
   const { hamlets, loading: hamletsLoading, error: hamletsError } = useHamletOptions();
   const [accountType, setAccountType] = useState('warga');
   const [formData, setFormData] = useState(initialForm);
@@ -39,7 +39,29 @@ export default function RegisterView() {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [errorText, setErrorText] = useState('');
+  const [requiresInvitationCode, setRequiresInvitationCode] = useState(true);
+  const [checkingAdminStatus, setCheckingAdminStatus] = useState(true);
   const isAdmin = accountType === 'admin_desa';
+
+  useEffect(() => {
+    let active = true;
+    fetchAdminRegistrationStatus()
+      .then((data) => {
+        if (!active) return;
+        setRequiresInvitationCode(Boolean(data?.requires_invitation_code));
+      })
+      .catch(() => {
+        if (!active) return;
+        setRequiresInvitationCode(true);
+      })
+      .finally(() => {
+        if (active) setCheckingAdminStatus(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const updateField = (field) => (event) => {
     setFormData((previous) => ({ ...previous, [field]: event.target.value }));
@@ -126,7 +148,13 @@ export default function RegisterView() {
                 >
                   <ShieldCheck size={19} className="mb-2" />
                   <span className="block text-sm font-bold">Admin Desa</span>
-                  <span className="block mt-1 text-xs text-muted-foreground">Memerlukan kode undangan resmi</span>
+                  <span className="block mt-1 text-xs text-muted-foreground">
+                    {checkingAdminStatus
+                      ? 'Memeriksa status admin...'
+                      : requiresInvitationCode
+                        ? 'Memerlukan kode undangan resmi'
+                        : 'Admin pertama tanpa kode undangan'}
+                  </span>
                 </button>
               </div>
             </div>
@@ -183,20 +211,26 @@ export default function RegisterView() {
 
               {isAdmin ? (
                 <>
-                  <div>
-                    <Label htmlFor="register-auth-code">Kode undangan administrator *</Label>
-                    <Input
-                      id="register-auth-code"
-                      value={formData.authCode}
-                      onChange={updateField('authCode')}
-                      autoComplete="one-time-code"
-                      required
-                      className="mt-1.5 h-11 rounded-xl"
-                    />
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      Minta kode kepada pengelola sistem. Kode tidak ditampilkan secara publik.
-                    </p>
-                  </div>
+                  {requiresInvitationCode ? (
+                    <div>
+                      <Label htmlFor="register-auth-code">Kode undangan administrator *</Label>
+                      <Input
+                        id="register-auth-code"
+                        value={formData.authCode}
+                        onChange={updateField('authCode')}
+                        autoComplete="one-time-code"
+                        required
+                        className="mt-1.5 h-11 rounded-xl"
+                      />
+                      <p className="mt-1 text-xs text-muted-foreground">
+                        Minta kode kepada pengelola sistem atau Admin Desa melalui menu Kode Administrator.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 dark:border-emerald-900 dark:bg-emerald-950/30 p-3.5 text-xs text-emerald-900 dark:text-emerald-200">
+                      Belum ada Admin Desa yang terdaftar di sistem. Pendaftaran Admin Desa pertama tidak memerlukan kode undangan. Setelah akun ini terdaftar, pendaftaran Admin Desa berikutnya wajib menggunakan kode undangan.
+                    </div>
+                  )}
                 </>
               ) : (
                 <>

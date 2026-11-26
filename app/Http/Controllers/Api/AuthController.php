@@ -5,7 +5,9 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use App\Models\User;
+use App\Services\AdminInvitationCodeService;
 use App\Services\HamletLocationService;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\ValidationException;
 use Illuminate\Validation\Rule;
@@ -13,11 +15,38 @@ use Illuminate\Validation\Rule;
 class AuthController extends Controller
 {
     /**
+     * Check whether administrator registration requires an invitation code.
+     */
+    public function adminRegistrationStatus(AdminInvitationCodeService $invitationCodes)
+    {
+        $hasExistingAdmin = $invitationCodes->hasExistingAdmin();
+
+        return response()->json([
+            'success' => true,
+            'data' => [
+                'has_existing_admin' => $hasExistingAdmin,
+                'requires_invitation_code' => $hasExistingAdmin,
+            ],
+        ]);
+    }
+
+    /**
      * Public registration is limited to warga and invited village administrators.
      */
-    public function register(Request $request, HamletLocationService $locations)
-    {
+    public function register(
+        Request $request,
+        HamletLocationService $locations,
+        AdminInvitationCodeService $invitationCodes
+    ) {
+        $request->merge([
+            'phone' => is_string($request->input('phone')) ? trim($request->input('phone')) : $request->input('phone'),
+            'email' => is_string($request->input('email')) && trim($request->input('email')) !== ''
+                ? strtolower(trim($request->input('email')))
+                : null,
+        ]);
+
         $isAdmin = $request->input('account_type') === 'admin_desa';
+        $hasExistingAdmin = $invitationCodes->hasExistingAdmin();
         $hamletId = filter_var($request->input('hamlet_id'), FILTER_VALIDATE_INT) ?: null;
         $hamletOptions = $locations->options()->first(
             fn (array $option) => (int) $option['id'] === $hamletId
@@ -29,7 +58,12 @@ class AuthController extends Controller
             'email' => 'nullable|email|max:255|unique:users,email',
             'password' => 'required|string|min:6',
             'account_type' => 'nullable|string|in:warga,admin_desa',
-            'auth_code' => 'nullable|required_if:account_type,admin_desa|string|max:100',
+            'auth_code' => [
+                'nullable',
+                Rule::requiredIf(fn () => $isAdmin && $hasExistingAdmin),
+                'string',
+                'max:100',
+            ],
             'hamlet_id' => [
                 $isAdmin ? 'nullable' : 'required',
                 'integer',
@@ -50,23 +84,28 @@ class AuthController extends Controller
                 Rule::in($hamletOptions['rw_values'] ?? []),
             ],
             'address' => 'required_unless:account_type,admin_desa|nullable|string|max:255',
+        ], [
+            'name.required' => 'Nama lengkap wajib diisi.',
+            'phone.required' => 'Nomor WhatsApp wajib diisi.',
+            'phone.unique' => 'Nomor WhatsApp sudah terdaftar. Gunakan nomor lain atau silakan masuk.',
+            'email.email' => 'Format email tidak valid.',
+            'email.unique' => 'Email sudah terdaftar. Gunakan email lain atau silakan masuk.',
+            'password.required' => 'Kata sandi wajib diisi.',
+            'password.min' => 'Kata sandi minimal 6 karakter.',
+            'auth_code.required' => 'Kode undangan administrator wajib diisi.',
+            'hamlet_id.required' => 'Dusun wajib dipilih.',
+            'nik.required_unless' => 'NIK wajib diisi.',
+            'nik.digits' => 'NIK harus tepat 16 digit angka.',
+            'nik.unique' => 'NIK sudah terdaftar pada akun lain.',
+            'kk_number.required_unless' => 'Nomor KK wajib diisi.',
+            'kk_number.digits' => 'Nomor KK harus tepat 16 digit angka.',
+            'rt.required' => 'RT wajib dipilih.',
+            'rw.required' => 'RW wajib dipilih.',
+            'address.required_unless' => 'Alamat lengkap wajib diisi.',
         ]);
 
         $accountType = $validated['account_type'] ?? 'warga';
         $role = 'public';
-
-        if ($accountType === 'admin_desa') {
-            $inputCode = strtoupper(trim($validated['auth_code'] ?? ''));
-            $registrationCode = (string) config('services.admin_registration_code');
-            if ($registrationCode === '' || !hash_equals(strtoupper($registrationCode), $inputCode)) {
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Kode undangan Admin Desa tidak valid atau belum dikonfigurasi.',
-                    'errors' => ['auth_code' => ['Kode otorisasi tidak sesuai.']]
-                ], 403);
-            }
-            $role = 'admin';
-        }
 
         $email = $validated['email'] ?? null;
         if (!$email) {
@@ -75,20 +114,50 @@ class AuthController extends Controller
             $email = "{$prefix}.{$sanitizedPhone}@jarak-kediri.desa.id";
         }
 
-        $user = User::create([
-            'name' => $validated['name'],
-            'email' => $email,
-            'phone' => $validated['phone'],
-            'password' => Hash::make($validated['password']),
-            'role' => $role,
-            'hamlet_id' => $validated['hamlet_id'] ?? null,
-            'status' => 'active',
-            'nik' => $validated['nik'] ?? null,
-            'kk_number' => $validated['kk_number'] ?? null,
-            'rt' => $validated['rt'] ?? null,
-            'rw' => $validated['rw'] ?? null,
-            'address' => $validated['address'] ?? null,
-        ]);
+        $user = DB::transaction(function () use (
+            $accountType,
+            $validated,
+            $email,
+            $invitationCodes,
+            &$role
+        ) {
+            if ($accountType === 'admin_desa') {
+                $adminExistsNow = User::where('role', 'admin')->lockForUpdate()->exists();
+                if ($adminExistsNow) {
+                    $inputCode = strtoupper(trim($validated['auth_code'] ?? ''));
+                    $registrationCode = $invitationCodes->getActiveCode();
+                    if ($registrationCode === '' || !hash_equals(strtoupper($registrationCode), $inputCode)) {
+                        abort(response()->json([
+                            'success' => false,
+                            'message' => 'Kode undangan Admin Desa tidak valid atau belum dikonfigurasi.',
+                            'errors' => ['auth_code' => ['Kode otorisasi tidak sesuai.']]
+                        ], 403));
+                    }
+                }
+                $role = 'admin';
+            }
+
+            $created = User::create([
+                'name' => $validated['name'],
+                'email' => $email,
+                'phone' => $validated['phone'],
+                'password' => Hash::make($validated['password']),
+                'role' => $role,
+                'hamlet_id' => $validated['hamlet_id'] ?? null,
+                'status' => 'active',
+                'nik' => $validated['nik'] ?? null,
+                'kk_number' => $validated['kk_number'] ?? null,
+                'rt' => $validated['rt'] ?? null,
+                'rw' => $validated['rw'] ?? null,
+                'address' => $validated['address'] ?? null,
+            ]);
+
+            if ($accountType === 'admin_desa') {
+                $invitationCodes->ensureCodeAfterFirstAdmin();
+            }
+
+            return $created;
+        });
 
         $deviceName = $request->input('device_name', $accountType === 'admin_desa' ? 'sapa-jarak-admin' : 'sapa-jarak-citizen');
         $token = $user->createToken($deviceName, ["role:{$role}", "*"])->plainTextToken;

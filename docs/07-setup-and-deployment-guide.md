@@ -237,6 +237,8 @@ WHATSAPP_GATEWAY_URL=https://api.fonnte.com/send
 WHATSAPP_API_TOKEN=token_resmi_dari_desa_jarak_fonnte
 WHATSAPP_SIMULATION_MODE=false
 
+Docker meneruskan ketiga variabel ini ke container aplikasi. Fonnte mengharuskan request `multipart/form-data`, header `Authorization` berisi token langsung (tanpa prefix `Bearer`), dan `countryCode=62`. Pastikan perangkat WhatsApp terhubung di akun Fonnte. Jangan aktifkan mode simulasi di staging/production; aplikasi menolak simulasi di luar local/testing dan hanya menganggap pesan terkirim setelah respons provider menyatakan `status: true`. Respons sukses berarti gateway menerima permintaan, bukan bukti pesan sudah diterima atau dibaca.
+
 # 6. Alamat Layanan Pendukung Keputusan AI (FastAPI Microservice)
 ML_SERVICE_URL=http://ai_assistant:8001
 ML_PORT=8001

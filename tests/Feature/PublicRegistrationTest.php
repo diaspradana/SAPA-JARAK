@@ -296,8 +296,40 @@ class PublicRegistrationTest extends TestCase
         ]);
     }
 
+    public function test_first_admin_desa_can_register_without_invitation_code(): void
+    {
+        config(['services.admin_registration_code' => null]);
+
+        $this->getJson('/api/auth/admin-registration-status')
+            ->assertOk()
+            ->assertJsonPath('data.has_existing_admin', false)
+            ->assertJsonPath('data.requires_invitation_code', false);
+
+        $response = $this->postJson('/api/auth/register', [
+            'name' => 'Admin Pertama',
+            'phone' => '081234567890',
+            'email' => 'admin.pertama@jarak-kediri.desa.id',
+            'password' => 'secret123',
+            'account_type' => 'admin_desa',
+        ]);
+
+        $response->assertCreated()
+            ->assertJsonPath('data.user.role', 'admin');
+
+        $this->assertDatabaseHas('users', [
+            'phone' => '081234567890',
+            'role' => 'admin',
+        ]);
+
+        $this->getJson('/api/auth/admin-registration-status')
+            ->assertOk()
+            ->assertJsonPath('data.has_existing_admin', true)
+            ->assertJsonPath('data.requires_invitation_code', true);
+    }
+
     public function test_admin_desa_registration_requires_the_configured_invitation_code(): void
     {
+        User::factory()->create(['role' => 'admin']);
         config(['services.admin_registration_code' => 'secure-invitation']);
 
         $response = $this->postJson('/api/auth/register', [
@@ -315,6 +347,7 @@ class PublicRegistrationTest extends TestCase
 
     public function test_admin_desa_registration_is_disabled_without_a_configured_invitation_code(): void
     {
+        User::factory()->create(['role' => 'admin']);
         config(['services.admin_registration_code' => null]);
 
         $response = $this->postJson('/api/auth/register', [
@@ -332,6 +365,7 @@ class PublicRegistrationTest extends TestCase
 
     public function test_admin_desa_registration_always_creates_an_admin_role(): void
     {
+        User::factory()->create(['role' => 'admin']);
         config(['services.admin_registration_code' => 'secure-invitation']);
 
         $response = $this->postJson('/api/auth/register', [
@@ -355,6 +389,26 @@ class PublicRegistrationTest extends TestCase
             'phone' => '081234567892',
             'role' => 'kades',
         ]);
+    }
+
+    public function test_admin_can_view_and_regenerate_random_invitation_code(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        Sanctum::actingAs($admin, ['role:admin']);
+
+        $initial = $this->getJson('/api/admin/invitation-code')
+            ->assertOk()
+            ->assertJsonPath('data.has_existing_admin', true);
+
+        $firstCode = $initial->json('data.code');
+        $this->assertNotEmpty($firstCode);
+
+        $regenerated = $this->postJson('/api/admin/invitation-code/regenerate')
+            ->assertOk();
+
+        $newCode = $regenerated->json('data.code');
+        $this->assertMatchesRegularExpression('/^ADM-[A-Z0-9]{4}-[A-Z0-9]{4}$/', $newCode);
+        $this->assertNotSame($firstCode, $newCode);
     }
 
     public function test_public_registration_rejects_other_officer_account_types(): void

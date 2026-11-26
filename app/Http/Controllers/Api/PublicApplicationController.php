@@ -32,17 +32,27 @@ class PublicApplicationController extends Controller
             'name' => 'nullable|string',
         ]);
 
-        $otp = (string) rand(100000, 999999);
+        $otp = (string) random_int(100000, 999999);
         $phone = $request->input('phone');
         $name = $request->input('name');
 
-        $this->whatsappService->sendOtp($phone, $otp, $name);
+        $notification = $this->whatsappService->sendOtp($phone, $otp, $name);
+        if ($notification->status === 'FAILED') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Gateway WhatsApp gagal menerima kode. Periksa konfigurasi dan nomor tujuan, lalu coba lagi.',
+            ], 502);
+        }
 
+        $isSimulation = $notification->status === 'QUEUED';
         $response = [
             'success' => true,
-            'message' => "Kode OTP telah dikirimkan ke nomor WhatsApp {$phone}.",
+            'simulated' => $isSimulation,
+            'message' => $isSimulation
+                ? 'Mode simulasi aktif; tidak ada pesan yang dikirim ke WhatsApp.'
+                : "Permintaan pengiriman OTP untuk {$phone} telah diterima gateway WhatsApp.",
         ];
-        if (app()->environment(['local', 'testing'])) {
+        if ($isSimulation) {
             $response['simulation_otp'] = $otp;
         }
 
@@ -92,10 +102,16 @@ class PublicApplicationController extends Controller
             : array_intersect_key($validated['assistance_details'], array_flip(['disability_type', 'requested_device', 'functional_impact']));
 
         // Verify OTP from notifications table (last 10 mins)
+        $validStatuses = ['SENT'];
+        if ((bool) config('services.whatsapp.simulation', false) && app()->environment(['local', 'testing'])) {
+            $validStatuses[] = 'QUEUED';
+        }
+
         $validOtp = Notification::where('recipient_phone', $validated['reporter_phone'])
             ->where('event_type', 'OTP_VERIFICATION')
             ->where('otp_code', $validated['otp'])
-            ->where('created_at', '>=', now()->subMinutes(15))
+            ->whereIn('status', $validStatuses)
+            ->where('otp_expires_at', '>', now())
             ->exists();
 
         $demoOtpAllowed = app()->environment(['local', 'testing']) && $validated['otp'] === '123456';

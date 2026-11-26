@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { DUSUN_LIST, STATUS_STAGES } from '../data/desaConfig';
 import { 
   showToast as swalToast, 
@@ -186,7 +186,9 @@ async function parseApiResponse(response) {
     const validationMessage = payload.errors
       ? Object.values(payload.errors).flat().join(' ')
       : '';
-    throw new Error(validationMessage || payload.message || `Permintaan server gagal (${response.status}).`);
+    const error = new Error(validationMessage || payload.message || `Permintaan server gagal (${response.status}).`);
+    error.status = response.status;
+    throw error;
   }
   return payload;
 }
@@ -238,6 +240,7 @@ function mapServerUser(apiUser, token) {
 }
 
 export function AppProvider({ children }) {
+  const invalidSessionToken = useRef(null);
   const [theme, setTheme] = useState(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY_THEME);
@@ -329,7 +332,8 @@ export function AppProvider({ children }) {
         }
       })
       .catch((error) => {
-        if (active) console.error('Gagal memuat profil akun dari server:', error);
+        if (!active || clearInvalidSession(error, currentUser.token)) return;
+        console.error('Gagal memuat profil akun dari server:', error);
       });
 
     return () => {
@@ -430,6 +434,7 @@ export function AppProvider({ children }) {
         }
       } catch (error) {
         if (active) {
+          if (clearInvalidSession(error, currentUser.token)) return;
           setApplications([]);
           setSyncStatus('error');
           setSyncError(error.message || 'Gagal menyinkronkan data dari server.');
@@ -474,17 +479,48 @@ export function AppProvider({ children }) {
     swalToast(message, type);
   };
 
+  const clearInvalidSession = (error, token) => {
+    if (error.status !== 401 || !token) return false;
+    if (invalidSessionToken.current === token) return true;
+
+    invalidSessionToken.current = token;
+    setApplications([]);
+    setCurrentUser(null);
+    setActiveRole('public');
+    setSyncStatus('idle');
+    setSyncError('');
+    setCurrentView('login');
+    setLoginRole(currentUser?.role?.startsWith('kasun') ? 'kasun'
+      : currentUser?.role === 'desa' || currentUser?.role === 'admin' ? 'desa' : 'warga');
+
+    try {
+      localStorage.removeItem(STORAGE_KEY_USER);
+      localStorage.setItem(STORAGE_KEY_ROLE, 'public');
+    } catch (storageError) {
+      console.error('Gagal menghapus sesi akun yang tidak valid:', storageError);
+    }
+
+    showToast('Sesi login tidak valid atau sudah berakhir. Silakan masuk kembali.', 'warning');
+    return true;
+  };
+
   const serverRequest = async (path, options = {}) => {
     const headers = { Accept: 'application/json', ...(options.headers || {}) };
     const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
     if (options.body !== undefined && !isFormData) headers['Content-Type'] = 'application/json';
-    if (currentUser?.token) headers.Authorization = `Bearer ${currentUser.token}`;
+    const token = currentUser?.token;
+    if (token) headers.Authorization = `Bearer ${token}`;
     const response = await fetch(`${API_BASE_URL}${path}`, {
       ...options,
       headers,
       body: options.body === undefined ? undefined : (isFormData ? options.body : JSON.stringify(options.body))
     });
-    return parseApiResponse(response);
+    try {
+      return await parseApiResponse(response);
+    } catch (error) {
+      clearInvalidSession(error, token);
+      throw error;
+    }
   };
 
   const fetchManagedAccounts = async (category) => {
@@ -518,6 +554,25 @@ export function AppProvider({ children }) {
     })
   );
 
+  const fetchAdminRegistrationStatus = async () => {
+    const response = await fetch(`${API_BASE_URL}/auth/admin-registration-status`, {
+      headers: { 'Accept': 'application/json' }
+    });
+    const payload = await parseApiResponse(response);
+    return payload.data;
+  };
+
+  const fetchAdminInvitationCode = async () => {
+    const payload = await serverRequest('/admin/invitation-code');
+    return payload.data;
+  };
+
+  const regenerateAdminInvitationCode = async () => (
+    serverRequest('/admin/invitation-code/regenerate', {
+      method: 'POST'
+    })
+  );
+
   const refreshApplications = async () => {
     if (!currentUser?.token) {
       throw new Error('Sesi akun belum terhubung ke server. Silakan masuk menggunakan akun server.');
@@ -533,8 +588,10 @@ export function AppProvider({ children }) {
       setLastSyncedAt(new Date().toISOString());
       return syncedApplications;
     } catch (error) {
-      setSyncStatus('error');
-      setSyncError(error.message);
+      if (error.status !== 401) {
+        setSyncStatus('error');
+        setSyncError(error.message);
+      }
       throw error;
     }
   };
@@ -827,6 +884,7 @@ export function AppProvider({ children }) {
       const payload = await parseApiResponse(response);
       const foundUser = mapServerUser(payload.data.user, payload.data.access_token);
 
+      invalidSessionToken.current = null;
       setCurrentUser(foundUser);
       setActiveRole(foundUser.role);
       localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(foundUser));
@@ -883,6 +941,7 @@ export function AppProvider({ children }) {
       });
       const payload = await parseApiResponse(response);
       const user = mapServerUser(payload.data.user, payload.data.access_token);
+      invalidSessionToken.current = null;
       setCurrentUser(user);
       setActiveRole(user.role);
       localStorage.setItem(STORAGE_KEY_USER, JSON.stringify(user));
@@ -913,6 +972,7 @@ export function AppProvider({ children }) {
       // ignore offline
     }
     setApplications([]);
+    invalidSessionToken.current = null;
     setCurrentUser(null);
     setActiveRole('public');
     localStorage.removeItem(STORAGE_KEY_USER);
@@ -944,6 +1004,9 @@ export function AppProvider({ children }) {
         createManagedAccount,
         updateManagedAccount,
         deleteManagedAccount,
+        fetchAdminRegistrationStatus,
+        fetchAdminInvitationCode,
+        regenerateAdminInvitationCode,
         trackApplication,
         updateKasunVisitSchedule,
         updateProfile,

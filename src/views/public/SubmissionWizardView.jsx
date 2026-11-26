@@ -202,11 +202,13 @@ export default function SubmissionWizardView() {
     try {
       const response = await requestApplicationOtp(formData.reporterPhone, formData.reporterName);
       setOtpSent(true);
-      if (import.meta.env.DEV && response.simulation_otp) {
+      if (response.simulated && response.simulation_otp) {
         setFormData((previous) => ({ ...previous, otp: String(response.simulation_otp) }));
-        showToast(`Kode simulasi server: ${response.simulation_otp}`, "info");
+        showToast(`Kode simulasi: ${response.simulation_otp} (tidak dikirim ke WhatsApp).`, "info");
+      } else if (response.simulated) {
+        showToast("Mode simulasi aktif; tidak ada pesan yang dikirim ke WhatsApp.", "info");
       } else {
-        showToast("Kode verifikasi dikirim ke WhatsApp Anda.", "success");
+        showToast(response.message || "Permintaan pengiriman kode diterima gateway WhatsApp.", "success");
       }
     } catch (error) {
       showToast(error.message || "Kode verifikasi gagal dikirim.", "error");

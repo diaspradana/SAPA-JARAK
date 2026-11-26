@@ -37,6 +37,7 @@ Route::prefix('public')->group(function () {
 
 // Auth Routes (Login Resmi & Demo Switcher)
 Route::prefix('auth')->group(function () {
+    Route::get('/admin-registration-status', [AuthController::class, 'adminRegistrationStatus']);
     Route::post('/register', [AuthController::class, 'register']);
     Route::post('/login', [AuthController::class, 'login']);
     Route::get('/demo-accounts', [AuthController::class, 'demoAccounts']);
@@ -108,6 +109,8 @@ Route::prefix('admin')->middleware(['auth:sanctum', 'role:admin'])->group(functi
     Route::delete('/hamlets/{id}', [AdminController::class, 'deleteHamlet']);
 
     // Pengaturan Sistem & Scoring (Settings)
+    Route::get('/invitation-code', [AdminController::class, 'invitationCode']);
+    Route::post('/invitation-code/regenerate', [AdminController::class, 'regenerateInvitationCode']);
     Route::get('/settings', [AdminController::class, 'settings']);
     Route::put('/settings', [AdminController::class, 'updateSettings']);
     Route::get('/settings/{key}', [AdminController::class, 'getSettingByKey']);

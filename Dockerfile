@@ -70,6 +70,7 @@ RUN composer install --no-dev --no-interaction --prefer-dist --optimize-autoload
 
 # Copy application source code
 COPY . .
+COPY docker/laravel-index.php ./public/index.php
 
 # Copy compiled frontend assets from Stage 1 into public/ and spa view
 COPY --from=frontend-builder /app/dist/assets ./public/assets

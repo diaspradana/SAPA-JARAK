@@ -9,6 +9,9 @@ use Illuminate\Support\Facades\Schema;
 
 class HamletLocationService
 {
+    public const RT_COUNT = 5;
+    public const RW_COUNT = 10;
+
     public function options(bool $activeOnly = true): Collection
     {
         $valuesByHamlet = [];
@@ -32,22 +35,34 @@ class HamletLocationService
             $hamlets->where('status', 'active');
         }
 
-        return $hamlets->get()->map(function (Hamlet $hamlet) use ($valuesByHamlet): array {
+        $defaultRt = $this->range(self::RT_COUNT);
+        $defaultRw = $this->range(self::RW_COUNT);
+
+        return $hamlets->get()->map(function (Hamlet $hamlet) use ($valuesByHamlet, $defaultRt, $defaultRw): array {
             $values = $valuesByHamlet[$hamlet->id] ?? [];
 
             return array_merge($hamlet->toArray(), [
-                'rt_values' => $this->sortValues($values['rt'] ?? []),
-                'rw_values' => $this->sortValues($values['rw'] ?? []),
+                'rt_values' => $this->sortValues(array_merge($defaultRt, $values['rt'] ?? [])),
+                'rw_values' => $this->sortValues(array_merge($defaultRw, $values['rw'] ?? [])),
             ]);
         });
     }
 
+    /** ['01', '02', ..., sprintf('%02d', $max)] */
+    private function range(int $max): array
+    {
+        return array_map(fn (int $n) => sprintf('%02d', $n), range(1, $max));
+    }
+
     private function sortValues(array $values): array
     {
-        $values = array_values(array_unique(array_filter(
-            array_map(fn ($value) => trim((string) $value), $values),
-            fn (string $value) => $value !== ''
-        )));
+        $values = array_map(function ($value) {
+            $value = trim((string) $value);
+            // Samakan "1" dan "01" menjadi "01" agar tidak dobel
+            return ctype_digit($value) ? str_pad($value, 2, '0', STR_PAD_LEFT) : $value;
+        }, $values);
+
+        $values = array_values(array_unique(array_filter($values, fn (string $v) => $v !== '')));
         usort($values, 'strnatcasecmp');
 
         return $values;

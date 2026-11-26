@@ -16,8 +16,8 @@ return [
 
     'whatsapp' => [
         'url' => env('WHATSAPP_GATEWAY_URL', 'https://api.fonnte.com/send'),
-        'token' => env('WHATSAPP_API_TOKEN', 'mock_token_sapa_jarak_2026'),
-        'simulation' => env('WHATSAPP_SIMULATION_MODE', true),
+        'token' => env('WHATSAPP_API_TOKEN', ''),
+        'simulation' => env('WHATSAPP_SIMULATION_MODE', false),
     ],
 
     // FastAPI sidecar (ml_service): /predict & /blur-face. Docker sets ML_SERVICE_URL=http://ai_assistant:8001

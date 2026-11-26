@@ -39,8 +39,10 @@ services:
       CACHE_STORE: "file"
       QUEUE_CONNECTION: "sync"
       
-      # WhatsApp Gateway Simulation
-      WHATSAPP_SIMULATION_MODE: "true"
+      # WhatsApp Gateway (Fonnte by default)
+      WHATSAPP_GATEWAY_URL: "${WHATSAPP_GATEWAY_URL:-https://api.fonnte.com/send}"
+      WHATSAPP_API_TOKEN: "${WHATSAPP_API_TOKEN:-}"
+      WHATSAPP_SIMULATION_MODE: "${WHATSAPP_SIMULATION_MODE:-false}"
 
       # AI Assistant / ML Decision Support Service
       ML_SERVICE_URL: "${ML_SERVICE_URL:-http://ai_assistant:8001}"

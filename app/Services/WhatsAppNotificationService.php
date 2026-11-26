@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Application;
 use App\Models\Notification;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 
@@ -14,7 +15,7 @@ class WhatsAppNotificationService
      */
     public function sendOtp(string $phone, string $otpCode, ?string $recipientName = null): Notification
     {
-        $message = "🏛️ *SAPA-JARAK — PEMERINTAH DESA JARAK*\n\n"
+        $message = "*SAPA-JARAK — PEMERINTAH DESA JARAK*\n\n"
                  . "Kode verifikasi (OTP) pengajuan bantuan Anda:\n"
                  . "*{$otpCode}*\n\n"
                  . "Gunakan kode ini untuk menyelesaikan permohonan. Kode berlaku selama 10 menit. Jangan berikan kode ini kepada orang lain.";
@@ -47,7 +48,7 @@ class WhatsAppNotificationService
             default => $newStatus,
         };
 
-        $message = "🏛️ *SAPA-JARAK — UPDATE STATUS PENGAJUAN*\n\n"
+        $message = "*SAPA-JARAK — UPDATE STATUS PENGAJUAN*\n\n"
                  . "Yth. Bpk/Ibu *{$name}*,\n"
                  . "Pengajuan *{$type}* Anda dengan tiket:\n"
                  . "*{$ticket}*\n\n"
@@ -67,25 +68,46 @@ class WhatsAppNotificationService
      */
     protected function dispatchMessage(string $phone, ?string $name, string $eventType, string $message, ?int $applicationId = null, ?string $otp = null): Notification
     {
-        $simulation = config('services.whatsapp.simulation', true);
-        $status = 'SENT';
+        $simulation = (bool) config('services.whatsapp.simulation', false);
+        $status = 'FAILED';
+        $sentAt = null;
 
-        if (!$simulation) {
-            try {
-                $response = Http::withHeaders([
-                    'Authorization' => config('services.whatsapp.token'),
-                ])->post(config('services.whatsapp.url'), [
-                    'target' => $phone,
-                    'message' => $message,
-                ]);
+        if ($simulation && app()->environment(['local', 'testing'])) {
+            $status = 'QUEUED';
+        } elseif ($simulation) {
+            Log::error('WhatsApp simulation is disabled outside local and testing environments.');
+        } else {
+            $token = trim((string) config('services.whatsapp.token', ''));
+            $url = trim((string) config('services.whatsapp.url', ''));
+            if ($token === '' || $url === '') {
+                Log::error('WhatsApp gateway URL or API token is not configured.');
+            } else {
+                try {
+                    $response = Http::asMultipart()
+                        ->acceptJson()
+                        ->withHeaders(['Authorization' => $token])
+                        ->connectTimeout(5)
+                        ->timeout(20)
+                        ->post($url, [
+                            'target' => $phone,
+                            'message' => $message,
+                            'countryCode' => '62',
+                        ]);
 
-                if (!$response->successful()) {
-                    $status = 'FAILED';
-                    Log::warning("WhatsApp dispatch failed: " . $response->body());
+                    if ($response->successful() && filter_var($response->json('status'), FILTER_VALIDATE_BOOLEAN)) {
+                        $status = 'SENT';
+                        $sentAt = now();
+                    } else {
+                        Log::warning('WhatsApp gateway rejected the message.', [
+                            'http_status' => $response->status(),
+                            'provider_accepted' => $response->json('status'),
+                        ]);
+                    }
+                } catch (ConnectionException $exception) {
+                    Log::error('WhatsApp gateway connection failed.', [
+                        'exception' => $exception->getMessage(),
+                    ]);
                 }
-            } catch (\Exception $e) {
-                $status = 'FAILED';
-                Log::error("WhatsApp Gateway Exception: " . $e->getMessage());
             }
         }
 
@@ -99,7 +121,7 @@ class WhatsAppNotificationService
             'status' => $status,
             'otp_code' => $otp,
             'otp_expires_at' => $otp ? now()->addMinutes(10) : null,
-            'sent_at' => now(),
+            'sent_at' => $sentAt,
         ]);
     }
 }

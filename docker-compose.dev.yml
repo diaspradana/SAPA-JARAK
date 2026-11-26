@@ -11,7 +11,7 @@ services:
       - ./bootstrap/providers.php:/var/www/html/bootstrap/providers.php
       - ./config:/var/www/html/config
       - ./database/migrations:/var/www/html/database/migrations
-      - ./resources/views:/var/www/html/resources/views
+      - ./resources/views/pdf:/var/www/html/resources/views/pdf
       - ./routes:/var/www/html/routes
       - ./docker/php/development.ini:/usr/local/etc/php/conf.d/zz-development.ini:ro
 

@@ -74,8 +74,16 @@ Menghasilkan kode verifikasi 6 digit yang dikirimkan ke nomor WhatsApp pelapor s
   ```json
   {
     "success": true,
-    "message": "Kode OTP telah dikirimkan ke nomor WhatsApp 081234567890.",
-    "simulation_otp": "481923"
+    "simulated": false,
+    "message": "Permintaan pengiriman OTP untuk 081234567890 telah diterima gateway WhatsApp."
+  }
+  ```
+- **Mode Simulasi Lokal (200 OK)**: `simulated` bernilai `true` dan respons menyertakan `simulation_otp`. Kode hanya berlaku untuk simulasi lokal/testing; pesan tidak dikirim ke WhatsApp.
+- **Gateway Gagal (502 Bad Gateway)**:
+  ```json
+  {
+    "success": false,
+    "message": "Gateway WhatsApp gagal menerima kode. Periksa konfigurasi dan nomor tujuan, lalu coba lagi."
   }
   ```
 - **Respon Validasi Gagal (422 Unprocessable Content)**:

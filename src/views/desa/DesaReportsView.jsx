@@ -29,6 +29,8 @@ export default function DesaReportsView({ onBack }) {
   const [filterFunding, setFilterFunding] = useState('ALL');
 
   const filtered = applications.filter((app) => {
+    // Laporan hanya menampilkan penerima bantuan yang sudah selesai (COMPLETED)
+    if (app.status !== 'COMPLETED') return false;
     const matchDusun = filterDusun === 'ALL' || app.dusunId === filterDusun;
     const matchType = filterType === 'ALL' || app.assistanceType === filterType;
     const matchFunding = filterFunding === 'ALL' || app.funding?.source === filterFunding;
@@ -87,7 +89,7 @@ export default function DesaReportsView({ onBack }) {
                 Pertanggungjawaban Administrasi Desa
               </Badge>
               <h2 className="text-base sm:text-lg font-bold text-foreground mt-0.5">
-                Rekapitulasi Pelaporan & Pertanggungjawaban (SPJ)
+                Laporan Penerima Bantuan Sosial (Sudah Selesai)
               </h2>
             </div>
           </div>
@@ -170,53 +172,63 @@ export default function DesaReportsView({ onBack }) {
             PEMERINTAH DESA JARAK
           </h3>
           <p className="text-[10px] text-neutral-500">
-            LAPORAN PERTANGGUNGJAWABAN (SPJ) PENYALURAN BANTUAN SOSIAL TAHUN 2026
+            LAPORAN PENERIMA BANTUAN SOSIAL (SELESAI & TEREALISASI) TAHUN 2026
           </p>
         </div>
 
         {/* Data Table */}
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs border border-neutral-300 font-tabular">
-            <thead>
-              <tr className="bg-neutral-100 border-b border-neutral-300 text-neutral-700 text-[11px] uppercase font-bold">
-                <th className="p-2 border-r border-neutral-300 w-8 text-center">No</th>
-                <th className="p-2 border-r border-neutral-300">No. Tiket</th>
-                <th className="p-2 border-r border-neutral-300">Nama Penerima & NIK</th>
-                <th className="p-2 border-r border-neutral-300">Wilayah</th>
-                <th className="p-2 border-r border-neutral-300">Kategori</th>
-                <th className="p-2 border-r border-neutral-300">Sumber Dana</th>
-                <th className="p-2 text-right">Alokasi Biaya</th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map((app, idx) => (
-                <tr key={app.id} className="border-b border-neutral-200 hover:bg-neutral-50 text-neutral-900">
-                  <td className="p-2 border-r border-neutral-200 text-center font-mono">{idx + 1}</td>
-                  <td className="p-2 border-r border-neutral-200 font-mono font-bold">#{app.ticketNumber}</td>
-                  <td className="p-2 border-r border-neutral-200">
-                    <span className="font-bold block">{app.beneficiaryName}</span>
-                    <span className="text-[10px] text-neutral-500 font-mono">NIK: {app.nik}</span>
-                  </td>
-                  <td className="p-2 border-r border-neutral-200">
-                    Dusun {app.dusunName} (RT {app.rt})
-                  </td>
-                  <td className="p-2 border-r border-neutral-200 font-semibold">{app.assistanceType}</td>
-                  <td className="p-2 border-r border-neutral-200">{app.funding?.source || 'APBDes'}</td>
-                  <td className="p-2 text-right font-mono font-bold">
-                    Rp {app.funding?.budget ? app.funding.budget.toLocaleString('id-ID') : '0'}
+          {filtered.length === 0 ? (
+            <div className="flex flex-col items-center gap-3 py-12 text-center">
+              <CheckCircle2 size={32} className="text-muted-foreground/40" />
+              <p className="text-sm font-semibold text-muted-foreground">Belum ada penerima bantuan yang selesai</p>
+              <p className="text-xs text-muted-foreground">Laporan hanya menampilkan pengajuan dengan status <strong>Selesai &amp; Terealisasi</strong> (BAST sudah disahkan).</p>
+            </div>
+          ) : (
+            <table className="w-full text-left text-xs border border-neutral-300 font-tabular">
+              <thead>
+                <tr className="bg-neutral-100 border-b border-neutral-300 text-neutral-700 text-[11px] uppercase font-bold">
+                  <th className="p-2 border-r border-neutral-300 w-8 text-center">No</th>
+                  <th className="p-2 border-r border-neutral-300">No. Tiket</th>
+                  <th className="p-2 border-r border-neutral-300">Nama Penerima &amp; NIK</th>
+                  <th className="p-2 border-r border-neutral-300">Wilayah</th>
+                  <th className="p-2 border-r border-neutral-300">Kategori</th>
+                  <th className="p-2 border-r border-neutral-300">Sumber Dana</th>
+                  <th className="p-2 border-r border-neutral-300">No. BAST</th>
+                  <th className="p-2 text-right">Alokasi Biaya</th>
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((app, idx) => (
+                  <tr key={app.id} className="border-b border-neutral-200 hover:bg-neutral-50 text-neutral-900">
+                    <td className="p-2 border-r border-neutral-200 text-center font-mono">{idx + 1}</td>
+                    <td className="p-2 border-r border-neutral-200 font-mono font-bold">#{app.ticketNumber}</td>
+                    <td className="p-2 border-r border-neutral-200">
+                      <span className="font-bold block">{app.beneficiaryName}</span>
+                      <span className="text-[10px] text-neutral-500 font-mono">NIK: {app.nik}</span>
+                    </td>
+                    <td className="p-2 border-r border-neutral-200">
+                      Dusun {app.dusunName} (RT {app.rt})
+                    </td>
+                    <td className="p-2 border-r border-neutral-200 font-semibold">{app.assistanceType}</td>
+                    <td className="p-2 border-r border-neutral-200">{app.funding?.source || 'APBDes'}</td>
+                    <td className="p-2 border-r border-neutral-200 font-mono">{app.handover?.bastNumber || '-'}</td>
+                    <td className="p-2 text-right font-mono font-bold">
+                      Rp {app.funding?.budget ? app.funding.budget.toLocaleString('id-ID') : '0'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr className="bg-neutral-100 font-bold text-neutral-950 border-t-2 border-neutral-900">
+                  <td colSpan={7} className="p-2.5 text-right uppercase text-xs">Total Realisasi Anggaran (SPJ):</td>
+                  <td className="p-2.5 text-right font-mono text-sm">
+                    Rp {totalBudget.toLocaleString('id-ID')}
                   </td>
                 </tr>
-              ))}
-            </tbody>
-            <tfoot>
-              <tr className="bg-neutral-100 font-bold text-neutral-950 border-t-2 border-neutral-900">
-                <td colSpan={6} className="p-2.5 text-right uppercase text-xs">Total Realisasi Anggaran (SPJ):</td>
-                <td className="p-2.5 text-right font-mono text-sm">
-                  Rp {totalBudget.toLocaleString('id-ID')}
-                </td>
-              </tr>
-            </tfoot>
-          </table>
+              </tfoot>
+            </table>
+          )}
         </div>
 
         {/* Signature Box */}

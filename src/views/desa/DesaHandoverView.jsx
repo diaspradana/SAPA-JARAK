@@ -9,11 +9,20 @@ import { Input } from '../../components/ui/input';
 import { Label } from '../../components/ui/label';
 import { Badge } from '../../components/ui/badge';
 import { 
+  Table,
+  TableHeader,
+  TableBody,
+  TableHead,
+  TableRow,
+  TableCell
+} from '../../components/ui/table';
+import { 
   ArrowLeft, 
   FileCheck2, 
   CheckCircle2, 
   Check,
   Printer,
+  Search,
   ExternalLink
 } from 'lucide-react';
 
@@ -24,20 +33,27 @@ function getDefaultBastNumber(application) {
 export default function DesaHandoverView({ onBack }) {
   const { 
     applications, 
-    activeTicketNumber, 
     completeHandoverBAST, 
     setCurrentView,
     showConfirm,
     showToast
   } = useApp();
 
+  const [selectedTicketNumber, setSelectedTicketNumber] = useState(null);
+  const [searchQuery, setSearchQuery] = useState('');
+
   const eligibleApplications = applications.filter(a => (
     ['HANDOVER', 'COMPLETED'].includes(a.status)
   ));
-  const app = eligibleApplications.find(a => a.ticketNumber === activeTicketNumber)
-    || eligibleApplications.find(a => a.status === 'HANDOVER')
-    || eligibleApplications[0]
-    || null;
+  const filteredApplications = eligibleApplications.filter((item) => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    return [item.ticketNumber, item.beneficiaryName, item.dusun, item.assistanceType, item.handover?.bastNumber]
+      .some((field) => String(field || '').toLowerCase().includes(q));
+  });
+  const app = selectedTicketNumber
+    ? eligibleApplications.find(a => a.ticketNumber === selectedTicketNumber) || null
+    : null;
 
   const [bastNumber, setBastNumber] = useState(app?.handover?.bastNumber || getDefaultBastNumber(app));
   const [handoverDate, setHandoverDate] = useState(app?.handover?.handoverDate || new Date().toISOString().split('T')[0]);
@@ -83,7 +99,7 @@ export default function DesaHandoverView({ onBack }) {
     }
   };
 
-  if (!app) {
+  if (eligibleApplications.length === 0) {
     return (
       <Card className="p-8 text-center border-border/80">
         <CardContent>
@@ -99,6 +115,90 @@ export default function DesaHandoverView({ onBack }) {
     );
   }
 
+  if (!app) {
+    return (
+      <div className="space-y-4 animate-in fade-in-0 duration-200 text-sm">
+        <Card className="border-border/80 shadow-sm rounded-2xl">
+          <CardHeader className="p-4 sm:p-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <CardTitle className="text-base font-bold flex items-center gap-2">
+                <FileCheck2 size={18} className="text-emerald-700" />
+                Daftar Tiket Serah Terima (BAST)
+              </CardTitle>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Pilih nomor tiket untuk membuka form pengesahan Berita Acara Serah Terima (BAST).
+              </p>
+            </div>
+            <div className="relative w-full sm:w-72">
+              <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Cari nomor tiket / nama penerima..."
+                className="pl-9 h-9 rounded-xl text-xs"
+              />
+            </div>
+          </CardHeader>
+          <CardContent className="p-0">
+            {filteredApplications.length === 0 ? (
+              <p className="p-8 text-center text-sm text-muted-foreground">
+                Tidak ada tiket yang sesuai dengan pencarian.
+              </p>
+            ) : (
+              <div className="overflow-x-auto">
+                <Table>
+                  <TableHeader>
+                    <TableRow className="bg-muted/50 text-xs font-bold">
+                      <TableHead>No. Tiket</TableHead>
+                      <TableHead>Nama Penerima</TableHead>
+                      <TableHead>Dusun</TableHead>
+                      <TableHead>Jenis Bantuan</TableHead>
+                      <TableHead>No. BAST</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead className="text-right">Aksi</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {filteredApplications.map((item) => (
+                      <TableRow
+                        key={item.ticketNumber}
+                        onClick={() => setSelectedTicketNumber(item.ticketNumber)}
+                        className="cursor-pointer hover:bg-muted/40 transition-colors"
+                      >
+                        <TableCell className="font-mono font-bold text-xs">#{item.ticketNumber}</TableCell>
+                        <TableCell className="font-medium">{item.beneficiaryName || '-'}</TableCell>
+                        <TableCell className="text-xs text-muted-foreground">{item.dusun || '-'}</TableCell>
+                        <TableCell className="text-xs font-semibold">{item.assistanceType || '-'}</TableCell>
+                        <TableCell className="font-mono text-xs text-muted-foreground">
+                          {item.handover?.bastNumber || '-'}
+                        </TableCell>
+                        <TableCell><StatusBadge status={item.status} size="sm" /></TableCell>
+                        <TableCell className="text-right">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setSelectedTicketNumber(item.ticketNumber);
+                            }}
+                            className="h-8 rounded-lg text-xs font-semibold"
+                          >
+                            {item.status === 'COMPLETED' ? 'Lihat BAST' : 'Proses BAST'}
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6 animate-in fade-in-0 duration-200 text-sm">
       
@@ -109,7 +209,8 @@ export default function DesaHandoverView({ onBack }) {
             <Button
               variant="outline"
               size="icon"
-              onClick={onBack}
+              onClick={() => setSelectedTicketNumber(null)}
+              title="Kembali ke Daftar Tiket"
               className="h-9 w-9 rounded-xl border-border shadow-xs hover:bg-muted"
             >
               <ArrowLeft size={16} />

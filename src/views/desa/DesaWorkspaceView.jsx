@@ -24,16 +24,20 @@ import {
   Activity,
   AlertTriangle,
   BarChart3,
+  Check,
   CheckCircle2,
   ClipboardCheck,
   ChevronDown,
+  Copy,
   FileCheck2,
   FileText,
   Hammer,
   Home,
+  KeyRound,
   LogOut,
   Menu,
   Map as MapIcon,
+  RefreshCw,
   Search,
   Settings,
   ShieldCheck,
@@ -77,6 +81,7 @@ const MENU_ITEMS = [
   { id: 'statistics', label: 'Statistik per Dusun', icon: MapIcon },
   { id: 'kasun_accounts', label: 'Akun Kasun', icon: UserRoundCog },
   { id: 'users', label: 'Akun Admin Desa', icon: UserRoundCog, adminOnly: true },
+  { id: 'admin_code', label: 'Kode Administrator', icon: KeyRound, adminOnly: true },
   { id: 'reports', label: 'Laporan', icon: FileText },
   { id: 'audit', label: 'Riwayat Aktivitas', icon: Activity },
   { id: 'settings', label: 'Pengaturan Sistem', icon: Settings, adminOnly: true },
@@ -89,7 +94,7 @@ const MENU_GROUPS = [
   { id: 'execution', label: '3. Pelaksanaan Bantuan', itemIds: ['procurement'] },
   { id: 'handover', label: '4. Serah Terima', itemIds: ['handover'] },
   { id: 'data', label: 'Data & Akun Pendukung', itemIds: ['validation', 'residents', 'rtlh', 'disability', 'statistics', 'kasun_accounts', 'users'] },
-  { id: 'administration', label: 'Laporan & Administrasi', itemIds: ['reports', 'audit', 'settings', 'profile'] }
+  { id: 'administration', label: 'Laporan & Administrasi', itemIds: ['admin_code', 'reports', 'audit', 'settings', 'profile'] }
 ];
 
 function getRoleCategory(user) {
@@ -201,6 +206,8 @@ export default function DesaWorkspaceView() {
     createManagedAccount,
     updateManagedAccount,
     deleteManagedAccount,
+    fetchAdminInvitationCode,
+    regenerateAdminInvitationCode,
     showToast,
     showConfirm
   } = useApp();
@@ -233,6 +240,11 @@ export default function DesaWorkspaceView() {
     address: ''
   });
   const [accountsError, setAccountsError] = useState('');
+  const [adminCodeInfo, setAdminCodeInfo] = useState(null);
+  const [adminCodeLoading, setAdminCodeLoading] = useState(false);
+  const [adminCodeRegenerating, setAdminCodeRegenerating] = useState(false);
+  const [adminCodeError, setAdminCodeError] = useState('');
+  const [codeCopied, setCodeCopied] = useState(false);
   const roleCategory = getRoleCategory(currentUser);
   const isDesaAdmin = roleCategory === 'admin';
   const duplicateIds = useMemo(() => getPossibleDuplicates(applications), [applications]);
@@ -283,6 +295,30 @@ export default function DesaWorkspaceView() {
       active = false;
     };
   }, [accountCategory, currentUser?.token]);
+
+  useEffect(() => {
+    if (activeTab !== 'admin_code' || !isDesaAdmin) return undefined;
+
+    let active = true;
+    setAdminCodeLoading(true);
+    setAdminCodeError('');
+    fetchAdminInvitationCode()
+      .then((data) => {
+        if (!active) return;
+        setAdminCodeInfo(data);
+      })
+      .catch((error) => {
+        if (!active) return;
+        setAdminCodeError(error.message || 'Gagal memuat kode administrator.');
+      })
+      .finally(() => {
+        if (active) setAdminCodeLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [activeTab, isDesaAdmin, currentUser?.token]);
 
   const reloadManagedAccounts = async (category = accountCategory) => {
     const result = await fetchManagedAccounts(category);
@@ -386,19 +422,25 @@ export default function DesaWorkspaceView() {
       && (filterType === 'ALL' || application.assistanceType === filterType);
   });
 
+  // Step 1: Pemeriksaan Desa — hanya FORWARDED_TO_DESA
   const pendingVerification = applications.filter((application) => application.status === 'FORWARDED_TO_DESA');
+  // Step 2: Keputusan Bantuan — hanya VILLAGE_REVIEW (sudah lolos pemeriksaan, belum diputuskan)
+  const eligibleRecommendations = applications
+    .filter((application) => application.status === 'VILLAGE_REVIEW')
+    .sort((a, b) => (b.survey?.score || 0) - (a.survey?.score || 0));
+  // Step 3: Pelaksanaan & RAB — FUNDING_APPROVED atau PROCUREMENT
+  const procurementApplications = applications.filter((application) => (
+    ['FUNDING_APPROVED', 'PROCUREMENT'].includes(application.status)
+  ));
+  // Step 4: Serah Terima — hanya HANDOVER
+  const readyForHandoverCount = applications.filter((application) => application.status === 'HANDOVER').length;
+  // Laporan — hanya COMPLETED
+  const completedHandoverCount = applications.filter((application) => application.status === 'COMPLETED').length;
+
   const attentionCount = applications.filter((application) => (
     ['FORWARDED_TO_DESA', 'RETURNED', 'WAITING_KASUN'].includes(application.status)
   )).length;
   const activeApplications = applications.filter((application) => !['COMPLETED', 'REJECTED'].includes(application.status)).length;
-  const procurementApplications = applications.filter((application) => (
-    ['FUNDING_APPROVED', 'PROCUREMENT'].includes(application.status)
-  ));
-  const readyForHandoverCount = applications.filter((application) => application.status === 'HANDOVER').length;
-  const completedHandoverCount = applications.filter((application) => application.status === 'COMPLETED').length;
-  const eligibleRecommendations = applications
-    .filter((application) => application.status === 'FORWARDED_TO_DESA' || application.status === 'VILLAGE_REVIEW')
-    .sort((a, b) => (b.survey?.score || 0) - (a.survey?.score || 0));
 
   const openApplication = (application, tab = 'applications') => {
     setSelectedApplication(application);
@@ -838,7 +880,7 @@ export default function DesaWorkspaceView() {
           <p className="text-xs text-muted-foreground">Daftar diurutkan berdasarkan skor survei Kasun tertinggi. Ini merupakan bahan pertimbangan, bukan penetapan penerima atau jaminan memperoleh bantuan.</p>
         </CardContent>
       </Card>
-      {renderApplicationPanel(`Calon untuk ditinjau (${eligibleRecommendations.length})`, eligibleRecommendations, 'Admin Desa meninjau rekomendasi dan menetapkan keputusan bantuan.', true, true)}
+      {renderApplicationPanel(`Calon untuk ditinjau (${eligibleRecommendations.length})`, eligibleRecommendations, 'Berkas yang sudah lolos pemeriksaan desa. Admin Desa menetapkan keputusan bantuan dan alokasi dana.', true, true)}
     </div>
   );
 
@@ -892,6 +934,116 @@ export default function DesaWorkspaceView() {
     );
   };
 
+  const handleRegenerateAdminCode = async () => {
+    setAdminCodeRegenerating(true);
+    setAdminCodeError('');
+    try {
+      const result = await regenerateAdminInvitationCode();
+      setAdminCodeInfo(result.data);
+      setCodeCopied(false);
+      showToast(result.message || 'Kode undangan administrator baru berhasil dibuat secara acak.', 'success');
+    } catch (error) {
+      setAdminCodeError(error.message || 'Gagal membuat kode administrator baru.');
+      showToast(error.message || 'Gagal membuat kode administrator baru.', 'error');
+    } finally {
+      setAdminCodeRegenerating(false);
+    }
+  };
+
+  const handleCopyAdminCode = async () => {
+    const code = adminCodeInfo?.code;
+    if (!code) return;
+    try {
+      await navigator.clipboard.writeText(code);
+      setCodeCopied(true);
+      showToast('Kode administrator disalin ke clipboard.', 'success');
+      setTimeout(() => setCodeCopied(false), 2000);
+    } catch {
+      showToast('Gagal menyalin kode. Silakan salin secara manual.', 'warning');
+    }
+  };
+
+  const renderAdminInvitationCode = () => (
+    <div className="space-y-4 max-w-2xl">
+      <Card className="rounded-2xl border-border/80">
+        <CardHeader className="p-5">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <CardTitle className="text-base flex items-center gap-2">
+                <KeyRound size={18} className="text-emerald-700" />
+                Kode Undangan Administrator
+              </CardTitle>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Kode acak ini wajib dimasukkan saat mendaftarkan akun Admin Desa berikutnya melalui halaman registrasi.
+              </p>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-4 p-5 pt-0">
+          {adminCodeError && (
+            <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
+              {adminCodeError}
+            </div>
+          )}
+
+          {adminCodeLoading ? (
+            <div className="rounded-xl border border-border/70 bg-muted/40 p-6 text-center text-sm text-muted-foreground">
+              Memuat kode administrator...
+            </div>
+          ) : (
+            <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 dark:border-emerald-900 dark:bg-emerald-950/30 p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div>
+                  <p className="text-xs font-semibold uppercase tracking-wider text-emerald-800 dark:text-emerald-300">
+                    Kode Aktif Saat Ini
+                  </p>
+                  <p className="mt-1 font-mono text-2xl sm:text-3xl font-black tracking-widest text-emerald-950 dark:text-emerald-100 select-all">
+                    {adminCodeInfo?.code || '-'}
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleCopyAdminCode}
+                    disabled={!adminCodeInfo?.code}
+                    className="gap-2 bg-background"
+                  >
+                    {codeCopied ? <Check size={15} className="text-emerald-600" /> : <Copy size={15} />}
+                    {codeCopied ? 'Tersalin' : 'Salin Kode'}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={handleRegenerateAdminCode}
+                    disabled={adminCodeRegenerating}
+                    className="gap-2 bg-emerald-700 text-white hover:bg-emerald-800"
+                  >
+                    <RefreshCw size={15} className={adminCodeRegenerating ? 'animate-spin' : ''} />
+                    {adminCodeRegenerating ? 'Mengacak...' : 'Acak Kode Baru'}
+                  </Button>
+                </div>
+              </div>
+              {adminCodeInfo?.updated_at && (
+                <p className="text-xs text-muted-foreground">
+                  Terakhir diperbarui: {new Date(adminCodeInfo.updated_at).toLocaleString('id-ID')}
+                </p>
+              )}
+            </div>
+          )}
+
+          <div className="rounded-xl border border-border/70 p-4 space-y-1.5 text-xs text-muted-foreground">
+            <p className="font-semibold text-foreground">Ketentuan Keamanan:</p>
+            <p>• Admin pertama yang mendaftar saat sistem masih kosong tidak memerlukan kode undangan.</p>
+            <p>• Setelah admin pertama terdaftar, semua pendaftaran akun Admin Desa berikutnya wajib mengisi kode aktif di atas.</p>
+            <p>• Jika Anda menekan <strong>Acak Kode Baru</strong>, kode sebelumnya langsung tidak berlaku.</p>
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+  );
+
   const renderSettings = () => (
     <Card className="rounded-2xl border-border/80">
       <CardHeader className="p-4"><CardTitle className="text-base">Pengaturan alur kerja</CardTitle><p className="text-xs text-muted-foreground">Informasi konfigurasi yang digunakan dalam aplikasi.</p></CardHeader>
@@ -926,6 +1078,7 @@ export default function DesaWorkspaceView() {
     if (activeTab === 'recommendations') return renderRecommendations();
     if (activeTab === 'statistics') return renderStatistics();
     if (activeTab === 'audit') return renderAudit();
+    if (activeTab === 'admin_code' && isDesaAdmin) return renderAdminInvitationCode();
     if (activeTab === 'settings' && isDesaAdmin) return renderSettings();
     if (activeTab === 'profile') return renderProfile();
     if (activeTab === 'reports') return <DesaReportsView onBack={() => setActiveTab('overview')} />;
@@ -1033,6 +1186,9 @@ export default function DesaWorkspaceView() {
                           {item.id === 'verification' && pendingVerification.length > 0 && (
                             <span className="rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">{pendingVerification.length}</span>
                           )}
+                          {item.id === 'recommendations' && eligibleRecommendations.length > 0 && (
+                            <span className="rounded-full bg-blue-100 px-1.5 py-0.5 text-[10px] font-bold text-blue-800">{eligibleRecommendations.length}</span>
+                          )}
                           {['procurement', 'handover'].includes(item.id) && (
                             <span
                               className={cn(
@@ -1046,6 +1202,9 @@ export default function DesaWorkspaceView() {
                                 ? procurementApplications.length || 'Menunggu'
                                 : readyForHandoverCount || (completedHandoverCount ? 'Riwayat' : 'Menunggu')}
                             </span>
+                          )}
+                          {item.id === 'reports' && completedHandoverCount > 0 && (
+                            <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] font-bold text-emerald-800">{completedHandoverCount}</span>
                           )}
                         </button>
                       );
