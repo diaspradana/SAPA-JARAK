@@ -13,6 +13,7 @@ function mapAuthenticatedUser(user) {
     name: user?.name || '',
     email: user?.email || '',
     role,
+    phoneVerified: user?.phone_verified === true,
     roleLabel: role === 'admin'
       ? 'Pemerintah Desa'
       : role === 'kasun'
@@ -166,6 +167,19 @@ export function AuthProvider({ children }) {
     new_password_confirmation: newPassword
   });
 
+  const refreshCurrentUser = useCallback(async () => {
+    const payload = await apiClient.get('/auth/me');
+    const user = mapAuthenticatedUser(payload.data);
+    setCurrentUser(user);
+    return user;
+  }, []);
+
+  const updateProfile = async (profile) => {
+    const payload = await apiClient.put('/warga/profile', profile);
+    await refreshCurrentUser();
+    return payload;
+  };
+
   const logout = async () => {
     let requestFailed = false;
     if (apiClient.getToken()) {
@@ -218,6 +232,8 @@ export function AuthProvider({ children }) {
     login,
     registerWarga,
     registerStaff,
+    refreshCurrentUser,
+    updateProfile,
     updatePassword,
     logout,
     logoutAll

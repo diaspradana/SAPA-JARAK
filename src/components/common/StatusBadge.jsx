@@ -29,7 +29,7 @@ const STATUS_VARIANTS = {
   destructive: 'destructive'
 };
 
-export default function StatusBadge({ status, size = 'md', showIcon = true, className }) {
+export default function StatusBadge({ status, label, size = 'md', showIcon = true, className }) {
   const config = APPLICATION_STATUSES[status] || APPLICATION_STATUSES.SUBMITTED;
   const IconComponent = STATUS_ICONS[status] || CheckCircle2;
   const sizeClasses = {
@@ -44,7 +44,7 @@ export default function StatusBadge({ status, size = 'md', showIcon = true, clas
       className={cn(sizeClasses, 'shadow-2xs', className)}
     >
       {showIcon && <IconComponent size={size === 'sm' ? 11 : 13} className="shrink-0" />}
-      <span>{config.label}</span>
+      <span>{label || config.label}</span>
     </Badge>
   );
 }

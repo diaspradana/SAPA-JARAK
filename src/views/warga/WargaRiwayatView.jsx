@@ -1,7 +1,6 @@
 import React from 'react';
-import PlaceholderView from '../../components/common/PlaceholderView';
+import WargaApplicationsPanel from '../../components/common/WargaApplicationsPanel';
 
 export default function WargaRiwayatView() {
-  // Langkah 12 warga/publik akan menyambungkan riwayat akun warga.
-  return <PlaceholderView title="Riwayat pengajuan" step={12} />;
+  return <WargaApplicationsPanel history />;
 }

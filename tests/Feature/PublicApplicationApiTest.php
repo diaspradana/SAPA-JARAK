@@ -453,6 +453,26 @@ class PublicApplicationApiTest extends TestCase
             ->assertUnprocessable();
     }
 
+    public function test_authenticated_user_resource_exposes_phone_verified_boolean_only(): void
+    {
+        $unverifiedUser = $this->makeUser($this->phone());
+        Sanctum::actingAs($unverifiedUser);
+
+        $this->getJson('/api/auth/me')
+            ->assertOk()
+            ->assertJsonPath('data.phone_verified', false)
+            ->assertJsonMissingPath('data.phone_verified_at');
+
+        $verifiedUser = $this->makeUser($this->phone());
+        $verifiedUser->forceFill(['phone_verified_at' => now()])->save();
+        Sanctum::actingAs($verifiedUser);
+
+        $this->getJson('/api/auth/me')
+            ->assertOk()
+            ->assertJsonPath('data.phone_verified', true)
+            ->assertJsonMissingPath('data.phone_verified_at');
+    }
+
     public function test_warga_notification_response_never_contains_otp_or_message(): void
     {
         $phone = $this->phone();

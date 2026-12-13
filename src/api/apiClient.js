@@ -52,8 +52,34 @@ function retryAfterMessage(header) {
   return `Terlalu banyak percobaan, coba lagi nanti (${seconds} detik).`;
 }
 
+function uploadWithProgress(url, method, body, headers, onUploadProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open(method || 'POST', url);
+    Object.entries(headers).forEach(([name, value]) => xhr.setRequestHeader(name, value));
+    xhr.upload.addEventListener('progress', (event) => {
+      if (event.lengthComputable) {
+        onUploadProgress(Math.round((event.loaded / event.total) * 100));
+      }
+    });
+    xhr.addEventListener('load', () => {
+      if (xhr.status >= 200 && xhr.status < 300) onUploadProgress(100);
+      const responseText = xhr.responseText;
+      resolve({
+        status: xhr.status,
+        ok: xhr.status >= 200 && xhr.status < 300,
+        headers: { get: (name) => xhr.getResponseHeader(name) },
+        json: async () => JSON.parse(responseText)
+      });
+    });
+    xhr.addEventListener('error', () => reject(new Error('Network request failed.')));
+    xhr.addEventListener('abort', () => reject(new Error('Upload dibatalkan.')));
+    xhr.send(body);
+  });
+}
+
 async function request(path, options = {}) {
-  const { auth, ...fetchOptions } = options;
+  const { auth, onUploadProgress, ...fetchOptions } = options;
   const token = auth === false ? null : getStoredToken();
   const headers = {
     Accept: 'application/json',
@@ -68,13 +94,18 @@ async function request(path, options = {}) {
 
   let response;
   try {
-    response = await fetch(`${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`, {
-      ...fetchOptions,
-      headers,
-      body: fetchOptions.body === undefined
-      ? undefined
-      : (isFormData ? fetchOptions.body : JSON.stringify(fetchOptions.body))
-    });
+    const url = `${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`;
+    if (isFormData && typeof onUploadProgress === 'function') {
+      response = await uploadWithProgress(url, fetchOptions.method, fetchOptions.body, headers, onUploadProgress);
+    } else {
+      response = await fetch(url, {
+        ...fetchOptions,
+        headers,
+        body: fetchOptions.body === undefined
+          ? undefined
+          : (isFormData ? fetchOptions.body : JSON.stringify(fetchOptions.body))
+      });
+    }
   } catch {
     throw new ApiError('Server tidak dapat dihubungi. Periksa koneksi lalu coba kembali.');
   }
@@ -116,7 +147,7 @@ async function request(path, options = {}) {
           ? 'Sesi berakhir, silakan masuk kembali'
           : 'Identitas atau kata sandi tidak sesuai.'
         : response.status === 422
-          ? 'Periksa kembali isian Anda.'
+        ? (payload.message || 'Periksa kembali isian Anda.')
           : (payload.message || 'Permintaan tidak dapat diproses.');
 
     throw new ApiError(message, { status: response.status, fieldErrors });
