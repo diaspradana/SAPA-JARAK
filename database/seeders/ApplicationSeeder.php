@@ -19,6 +19,10 @@ class ApplicationSeeder extends Seeder
 {
     public function run(): void
     {
+        if (!app()->environment(['local', 'testing'])) {
+            return;
+        }
+
         $examples = [
             [
                 'ticket_number' => 'SPJ-2026-0001',

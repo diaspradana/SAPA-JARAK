@@ -19,6 +19,11 @@ use App\Models\Hamlet;
 use App\Models\SurveyCriterion;
 use App\Models\User;
 use App\Models\Verification;
+use App\Models\Setting;
+use App\Services\AdminInvitationCodeService;
+use Database\Seeders\ApplicationSeeder;
+use Database\Seeders\DatabaseSeeder;
+use Database\Seeders\UserSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -188,6 +193,53 @@ class WorkflowModelsAndSeedersTest extends TestCase
         $this->assertSame(0, DB::table('fundings')->count());
         $this->assertSame(0, DB::table('procurements')->count());
         $this->assertSame(0, DB::table('handovers')->count());
+    }
+
+    public function test_production_database_seeder_runs_master_data_but_no_demo_accounts_or_applications(): void
+    {
+        $this->app->detectEnvironment(fn () => 'production');
+
+        try {
+            $this->app->make(DatabaseSeeder::class)->run();
+            $this->app->make(UserSeeder::class)->run();
+            $this->app->make(ApplicationSeeder::class)->run();
+
+            $this->assertSame('production', app()->environment());
+            $this->assertSame(0, User::count());
+            $this->assertSame(0, Application::count());
+            $this->assertGreaterThan(0, Hamlet::count());
+            $this->assertGreaterThan(0, DocumentRequirement::count());
+            $this->assertGreaterThan(0, SurveyCriterion::count());
+            $this->assertGreaterThan(0, ForwardTarget::count());
+            $this->assertGreaterThan(0, Setting::count());
+        } finally {
+            $this->app->detectEnvironment(fn () => 'testing');
+        }
+    }
+
+    public function test_invitation_codes_for_kasun_are_bound_to_an_active_hamlet(): void
+    {
+        User::query()->forceCreate([
+            'name' => 'Admin Uji',
+            'phone' => '080000000003',
+            'password' => 'password',
+            'role' => 'admin',
+        ]);
+        $firstHamlet = Hamlet::create([
+            'name' => 'Dusun Undangan',
+            'code' => 'UND',
+            'status' => 'active',
+        ]);
+        $secondHamlet = Hamlet::create([
+            'name' => 'Dusun Lain',
+            'code' => 'LAIN',
+            'status' => 'active',
+        ]);
+        $service = app(AdminInvitationCodeService::class);
+        $invitation = $service->issue('kasun', 24, $firstHamlet->id);
+
+        $this->assertFalse($service->consume($invitation['code'], 'kasun', $secondHamlet->id));
+        $this->assertTrue($service->consume($invitation['code'], 'kasun', $firstHamlet->id));
     }
 
     private function makeWorkflowRecords(): array

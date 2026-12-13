@@ -763,10 +763,18 @@ class AdminController extends Controller
         $validated = $request->validate([
             'role' => ['required', Rule::in(['admin', 'kasun'])],
             'expires_in_hours' => ['sometimes', 'integer', 'min:1', 'max:168'],
+            'hamlet_id' => [
+                Rule::requiredIf(fn (): bool => $request->input('role') === 'kasun'),
+                Rule::prohibitedIf(fn (): bool => $request->input('role') === 'admin'),
+                'nullable',
+                'integer',
+                Rule::exists('hamlets', 'id')->where('status', 'active'),
+            ],
         ]);
         $info = $invitationCodes->issue(
             $validated['role'],
-            (int) ($validated['expires_in_hours'] ?? 24)
+            (int) ($validated['expires_in_hours'] ?? 24),
+            isset($validated['hamlet_id']) ? (int) $validated['hamlet_id'] : null
         );
 
         $actor = Auth::user();
@@ -778,6 +786,7 @@ class AdminController extends Controller
             'old_values' => null,
             'new_values' => [
                 'role' => $info['role'],
+                'hamlet_id' => $info['hamlet_id'],
                 'expires_at' => $info['expires_at'],
             ],
             'ip_address' => $request->ip(),
@@ -790,6 +799,7 @@ class AdminController extends Controller
             'data' => [
                 'code' => $info['code'],
                 'role' => $info['role'],
+                'hamlet_id' => $info['hamlet_id'],
                 'expires_at' => $info['expires_at'],
             ],
         ]);

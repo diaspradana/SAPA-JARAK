@@ -14,6 +14,10 @@ class UserSeeder extends Seeder
      */
     public function run(): void
     {
+        if (!app()->environment(['local', 'testing'])) {
+            return;
+        }
+
         $kls = Hamlet::where('code', 'KLS')->first();
         $jl  = Hamlet::where('code', 'JL')->first();
         $jk  = Hamlet::where('code', 'JK')->first();

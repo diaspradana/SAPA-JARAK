@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Setting;
+use App\Models\Hamlet;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -19,13 +20,28 @@ class AdminInvitationCodeService
     /**
      * The plaintext is returned only once to the authenticated issuer.
      *
-     * @return array{code: string, role: string, expires_at: string}
+     * @return array{code: string, role: string, hamlet_id: ?int, expires_at: string}
      */
-    public function issue(string $role, int $expiresInHours = 24): array
+    public function issue(string $role, int $expiresInHours = 24, ?int $hamletId = null): array
     {
         if (!in_array($role, ['admin', 'kasun'], true)) {
             throw ValidationException::withMessages([
                 'role' => 'Role invitation tidak valid.',
+            ]);
+        }
+
+        if ($role === 'admin' && $hamletId !== null) {
+            throw ValidationException::withMessages([
+                'hamlet_id' => 'Undangan admin tidak dikaitkan dengan dusun.',
+            ]);
+        }
+
+        if ($role === 'kasun' && (
+            $hamletId === null
+            || !Hamlet::query()->whereKey($hamletId)->where('status', 'active')->exists()
+        )) {
+            throw ValidationException::withMessages([
+                'hamlet_id' => 'Undangan Kasun harus dikaitkan dengan dusun aktif.',
             ]);
         }
 
@@ -41,6 +57,7 @@ class AdminInvitationCodeService
             'version' => 1,
             'hash' => $this->hashCode($code),
             'role' => $role,
+            'hamlet_id' => $hamletId,
             'expires_at' => $expiresAt->toISOString(),
             'used_at' => null,
         ];
@@ -63,6 +80,7 @@ class AdminInvitationCodeService
         return [
             'code' => $code,
             'role' => $role,
+            'hamlet_id' => $hamletId,
             'expires_at' => $expiresAt->toISOString(),
         ];
     }
@@ -70,7 +88,7 @@ class AdminInvitationCodeService
     /**
      * Must be called inside the account-creation transaction.
      */
-    public function consume(string $code, string $requestedRole): bool
+    public function consume(string $code, string $requestedRole, ?int $requestedHamletId = null): bool
     {
         $setting = Setting::query()
             ->where('key', self::SETTING_KEY)
@@ -91,6 +109,7 @@ class AdminInvitationCodeService
             || $expiresAt <= now()->timestamp
             || $payload['used_at'] !== null
             || !hash_equals($payload['role'], $requestedRole)
+            || ($payload['hamlet_id'] ?? null) !== $requestedHamletId
             || !hash_equals($payload['hash'], $this->hashCode($code))
         ) {
             return false;
@@ -112,7 +131,7 @@ class AdminInvitationCodeService
     /**
      * Never returns the stored hash or plaintext code.
      *
-     * @return array{role: ?string, expires_at: ?string, used: bool, active: bool}
+     * @return array{role: ?string, hamlet_id: ?int, expires_at: ?string, used: bool, active: bool}
      */
     public function metadata(): array
     {
@@ -121,6 +140,7 @@ class AdminInvitationCodeService
         if ($payload === null) {
             return [
                 'role' => null,
+                'hamlet_id' => null,
                 'expires_at' => null,
                 'used' => false,
                 'active' => false,
@@ -132,6 +152,7 @@ class AdminInvitationCodeService
 
         return [
             'role' => is_string($payload['role'] ?? null) ? $payload['role'] : null,
+            'hamlet_id' => isset($payload['hamlet_id']) ? (int) $payload['hamlet_id'] : null,
             'expires_at' => is_string($payload['expires_at'] ?? null) ? $payload['expires_at'] : null,
             'used' => $used,
             'active' => !$used && $expiresAt !== false && $expiresAt > now()->timestamp,

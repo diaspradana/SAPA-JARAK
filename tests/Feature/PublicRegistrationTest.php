@@ -224,7 +224,24 @@ class PublicRegistrationTest extends TestCase
     {
         $this->createAdminUser();
         $hamlet = $this->createExistingLocation();
-        $invitation = app(AdminInvitationCodeService::class)->issue('kasun');
+        $otherHamlet = Hamlet::create([
+            'name' => 'Dusun Undangan Lain',
+            'code' => 'DUL',
+            'status' => 'active',
+        ]);
+        $invitation = app(AdminInvitationCodeService::class)->issue('kasun', 24, $hamlet->id);
+
+        $this->postJson('/api/auth/register-staff', [
+            'name' => 'Kasun Salah Dusun',
+            'phone' => '081234567897',
+            'email' => 'kasun.salah@jarak-kediri.desa.id',
+            'password' => 'secret123',
+            'role' => 'kasun',
+            'hamlet_id' => $otherHamlet->id,
+            'invitation_code' => $invitation['code'],
+        ])->assertUnprocessable()
+            ->assertJsonPath('message', 'Kode undangan tidak valid.');
+        $this->assertDatabaseMissing('users', ['phone' => '081234567897']);
 
         $response = $this->postJson('/api/auth/register-staff', [
             'name' => 'Kasun Baru',
@@ -285,7 +302,8 @@ class PublicRegistrationTest extends TestCase
 
     public function test_invitation_code_cannot_be_used_for_a_different_role(): void
     {
-        $invitation = app(AdminInvitationCodeService::class)->issue('kasun');
+        $hamlet = $this->createExistingLocation();
+        $invitation = app(AdminInvitationCodeService::class)->issue('kasun', 24, $hamlet->id);
 
         $response = $this->postJson('/api/auth/register-staff', [
             'name' => 'Admin Desa',
@@ -304,6 +322,7 @@ class PublicRegistrationTest extends TestCase
     public function test_admin_can_view_and_regenerate_random_invitation_code(): void
     {
         $admin = $this->createAdminUser();
+        $hamlet = $this->createExistingLocation();
         Sanctum::actingAs($admin, ['role:admin']);
 
         $initial = $this->getJson('/api/admin/invitation-code')
@@ -314,18 +333,21 @@ class PublicRegistrationTest extends TestCase
 
         $regenerated = $this->postJson('/api/admin/invitation-code/regenerate', [
             'role' => 'kasun',
+            'hamlet_id' => $hamlet->id,
         ])
             ->assertOk();
 
         $newCode = $regenerated->json('data.code');
         $this->assertMatchesRegularExpression('/^STAFF-[A-Z0-9]{4}-[A-Z0-9]{4}$/', $newCode);
         $this->assertSame('kasun', $regenerated->json('data.role'));
+        $this->assertSame($hamlet->id, $regenerated->json('data.hamlet_id'));
         $this->assertNotSame($newCode, Setting::where('key', AdminInvitationCodeService::SETTING_KEY)->value('value'));
 
         $this->getJson('/api/admin/invitation-code')
             ->assertOk()
             ->assertJsonMissingPath('data.code')
             ->assertJsonPath('data.invitation.role', 'kasun')
+            ->assertJsonPath('data.invitation.hamlet_id', $hamlet->id)
             ->assertJsonPath('data.invitation.active', true);
 
         $this->getJson('/api/admin/settings')
@@ -336,6 +358,25 @@ class PublicRegistrationTest extends TestCase
         $this->putJson('/api/admin/settings', [
             'settings' => ['admin_registration_code' => 'replacement'],
         ])->assertUnprocessable();
+    }
+
+    public function test_invitation_command_records_only_metadata_and_prints_code_to_terminal_once(): void
+    {
+        $this->artisan('app:issue-staff-invitation admin --expires-in-hours=24')
+            ->expectsOutputToContain('Kode undangan (ditampilkan satu kali): STAFF-')
+            ->assertExitCode(0);
+
+        $settingValue = json_decode(
+            Setting::where('key', AdminInvitationCodeService::SETTING_KEY)->value('value'),
+            true,
+            flags: JSON_THROW_ON_ERROR
+        );
+        $audit = \App\Models\AuditLog::where('action', 'STAFF_INVITATION_CODE_ISSUED')->firstOrFail();
+
+        $this->assertArrayNotHasKey('code', $settingValue);
+        $this->assertArrayHasKey('hash', $settingValue);
+        $this->assertArrayNotHasKey('code', $audit->new_values ?? []);
+        $this->assertStringNotContainsString($settingValue['hash'], json_encode($audit->new_values));
     }
 
     public function test_public_registration_rejects_other_officer_account_types(): void

@@ -247,7 +247,31 @@ ML_PORT=8001
 
 `DB_PASSWORD` dan `DB_ROOT_PASSWORD` wajib diganti dengan nilai kuat dan unik sebelum menjalankan Compose; Compose berhenti bila keduanya kosong. `CORS_ALLOWED_ORIGINS` harus berisi origin frontend yang tepat (pisahkan beberapa origin dengan koma); jangan gunakan wildcard saat kredensial diizinkan. Isi `TRUSTED_PROXIES` hanya dengan alamat IP/CIDR reverse proxy yang benar-benar dipercaya. Seeder demo harus tetap nonaktif pada produksi.
 
-Pendaftaran `/api/auth/register` hanya untuk warga. Akun petugas dibuat melalui `/api/auth/register-staff` menggunakan kode undangan sekali pakai yang terikat ke role dan kedaluwarsa. Untuk bootstrap administrator pertama, jalankan `docker exec sapa_jarak_app php artisan app:issue-staff-invitation admin`, lalu gunakan kode yang ditampilkan satu kali pada endpoint tersebut. Administrator yang sudah aktif dapat menerbitkan kode Kasun atau administrator dari `/api/admin/invitation-code/regenerate`; akun petugas berikutnya berstatus nonaktif sampai diaktifkan administrator. Hash kode disimpan di database, bukan nilai plaintext.
+Pendaftaran `/api/auth/register` hanya untuk warga. Akun petugas dibuat melalui `/api/auth/register-staff` menggunakan kode undangan sekali pakai yang terikat ke role dan kedaluwarsa.
+
+Command penerbitan kode:
+
+```bash
+php artisan app:issue-staff-invitation {admin|kasun} [--hamlet-id=ID] [--expires-in-hours=JAM]
+```
+
+- Argumen `role` wajib `admin` atau `kasun`.
+- Opsi `--hamlet-id` wajib untuk role `kasun`, harus ID dusun aktif, dan kode hanya berlaku untuk pendaftaran Kasun di dusun tersebut. Tidak dipakai untuk admin.
+- Opsi `--expires-in-hours` bersifat opsional, default 24 jam, rentang 1–168 jam.
+
+Untuk membuat undangan admin pertama pada server baru, jalankan persis:
+
+```bash
+docker exec sapa_jarak_app php artisan app:issue-staff-invitation admin --expires-in-hours=24
+```
+
+Command menampilkan kode satu kali di output terminal. Salin langsung ke proses pendaftaran `/api/auth/register-staff` dan jangan redirect atau rekam output command di log. Akun admin pertama aktif setelah pendaftaran; akun petugas berikutnya berstatus nonaktif sampai diaktifkan admin. Untuk Kasun, gunakan contoh berikut dengan ID dusun aktif:
+
+```bash
+docker exec sapa_jarak_app php artisan app:issue-staff-invitation kasun --hamlet-id=3 --expires-in-hours=24
+```
+
+Administrator aktif juga dapat menerbitkan kode melalui `POST /api/admin/invitation-code/regenerate`, dengan body JSON seperti `{"role":"kasun","hamlet_id":3,"expires_in_hours":24}` atau `{"role":"admin","expires_in_hours":24}`. Hash kode disimpan di database, bukan nilai plaintext.
 
 ---
 

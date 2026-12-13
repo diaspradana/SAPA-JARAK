@@ -129,7 +129,8 @@ class AuthController extends Controller
         try {
             [$user, $isBootstrap] = DB::transaction(function () use ($validated, $role, $invitationCodes, $request): array {
                 $invitation = (string) ($validated['invitation_code'] ?? '');
-                if (!$invitationCodes->consume($invitation, $role)) {
+                $hamletId = $role === 'kasun' ? (int) $validated['hamlet_id'] : null;
+                if (!$invitationCodes->consume($invitation, $role, $hamletId)) {
                     throw new InvalidStaffInvitationException();
                 }
 
