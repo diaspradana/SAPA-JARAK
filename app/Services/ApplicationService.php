@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use App\Enums\ApplicationStatus;
+use App\Exceptions\InvalidApplicationStatusTransitionException;
 use App\Models\Application;
 use App\Models\Beneficiary;
 use App\Models\Hamlet;
@@ -11,6 +13,15 @@ use Illuminate\Support\Facades\DB;
 
 class ApplicationService
 {
+    private const VALID_TRANSITIONS = [
+        'SUBMITTED' => ['SURVEYED', 'NEEDS_COMPLETION'],
+        'SURVEYED' => ['VERIFIED', 'NEEDS_COMPLETION', 'REJECTED'],
+        'NEEDS_COMPLETION' => ['SUBMITTED', 'REJECTED'],
+        'VERIFIED' => ['FORWARDED'],
+        'FORWARDED' => [],
+        'REJECTED' => [],
+    ];
+
     /**
      * Generate standard ticket number: #JRK-{DUSUN_CODE}-{YEAR}-{SEQ}
      * e.g. #JRK-KLS-2026-009
@@ -72,7 +83,7 @@ class ApplicationService
                 'reporter_phone' => $data['reporter_phone'] ?? $beneficiary->phone,
                 'reporter_relationship' => $data['reporter_relationship'] ?? 'Diri Sendiri',
                 'assistance_type' => $data['assistance_type'],
-                'status' => 'SUBMITTED',
+                'status' => ApplicationStatus::SUBMITTED,
                 'description' => $data['description'] ?? null,
                 'needs_description' => $data['needs_description'] ?? null,
                 'assistance_details' => $data['assistance_details'] ?? null,
@@ -100,11 +111,62 @@ class ApplicationService
     }
 
     /**
-     * Transition application status safely.
+     * Transition application status according to the revised workflow.
+     *
+     * @throws InvalidApplicationStatusTransitionException
+     */
+    public function transition(
+        Application $application,
+        ApplicationStatus $newStatus,
+        ?string $actor = null,
+        ?array $meta = [],
+    ): Application {
+        $oldStatus = $application->status;
+        if (
+            !$oldStatus instanceof ApplicationStatus
+            || !in_array($newStatus->value, self::VALID_TRANSITIONS[$oldStatus->value], true)
+        ) {
+            $rawStatus = $application->getRawOriginal('status')
+                ?? $application->getAttributes()['status']
+                ?? 'UNKNOWN';
+
+            throw new InvalidApplicationStatusTransitionException((string) $rawStatus, $newStatus->value);
+        }
+
+        $application->status = $newStatus;
+        if ($newStatus === ApplicationStatus::VERIFIED) {
+            $application->verified_at = now();
+        }
+        $application->save();
+
+        AuditLog::create([
+            'application_id' => $application->id,
+            'actor_name' => $actor ?? 'System',
+            'action' => 'STATUS_CHANGED',
+            'entity_type' => Application::class,
+            'entity_id' => $application->id,
+            'old_values' => ['status' => $oldStatus->value],
+            'new_values' => ['status' => $newStatus->value, 'meta' => $meta],
+            'ip_address' => request()->ip(),
+            'user_agent' => request()->userAgent(),
+        ]);
+
+        return $application;
+    }
+
+    public function canForwardAgain(Application $application): bool
+    {
+        return $application->status === ApplicationStatus::FORWARDED;
+    }
+
+    /**
+     * @deprecated Use transition() for the revised workflow.
      */
     public function updateStatus(Application $application, string $newStatus, ?string $actor = null, ?array $meta = []): Application
     {
-        $oldStatus = $application->status;
+        $oldStatus = $application->getRawOriginal('status')
+            ?? $application->getAttributes()['status']
+            ?? null;
         $application->status = $newStatus;
 
         if ($newStatus === 'KASUN_VERIFICATION' || $newStatus === 'FORWARDED_TO_VILLAGE') {

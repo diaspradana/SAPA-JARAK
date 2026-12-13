@@ -14,6 +14,9 @@ class DatabaseSeeder extends Seeder
         $this->call([
             HamletSeeder::class,
             UserSeeder::class,
+            SurveyCriterionSeeder::class,
+            DocumentRequirementSeeder::class,
+            ForwardTargetSeeder::class,
             ApplicationSeeder::class,
             SettingSeeder::class,
         ]);

@@ -112,6 +112,34 @@ class SettingSeeder extends Seeder
                 'type' => 'json',
                 'description' => 'Koordinat lintang dan bujur kantor desa Jarak',
             ],
+            [
+                'key' => 'letter.number_format',
+                'value' => '[Format nomor surat]',
+                'group' => 'letter',
+                'type' => 'string',
+                'description' => 'Format nomor surat pengantar ke dinas',
+            ],
+            [
+                'key' => 'letter.signatory_name',
+                'value' => '[Nama Kepala Desa]',
+                'group' => 'letter',
+                'type' => 'string',
+                'description' => 'Nama penandatangan surat pengantar',
+            ],
+            [
+                'key' => 'letter.signatory_title',
+                'value' => 'Kepala Desa',
+                'group' => 'letter',
+                'type' => 'string',
+                'description' => 'Jabatan penandatangan surat pengantar; default Kepala Desa',
+            ],
+            [
+                'key' => 'letter.header_name',
+                'value' => '[Nama kop Pemerintah Desa]',
+                'group' => 'letter',
+                'type' => 'string',
+                'description' => 'Nama instansi pada kop surat pengantar',
+            ],
 
             // 2. Parameter Pembobotan Scoring (Dynamic Scoring Weights)
             [

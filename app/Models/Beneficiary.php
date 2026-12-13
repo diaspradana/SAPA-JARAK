@@ -4,6 +4,8 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Beneficiary extends Model
 {
@@ -26,12 +28,12 @@ class Beneficiary extends Model
         'is_unregistered' => 'boolean',
     ];
 
-    public function hamlet()
+    public function hamlet(): BelongsTo
     {
         return $this->belongsTo(Hamlet::class);
     }
 
-    public function applications()
+    public function applications(): HasMany
     {
         return $this->hasMany(Application::class);
     }
