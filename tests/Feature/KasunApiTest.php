@@ -56,14 +56,26 @@ class KasunApiTest extends TestCase
             ->assertJsonPath('data.0.id', $assignedApplication->id);
     }
 
-    public function test_survey_endpoint_is_temporarily_unavailable_during_refactor(): void
+    public function test_kasun_can_submit_a_survey_and_receive_the_new_status(): void
     {
         $application = $this->makeApplication($this->assignedHamlet);
         Sanctum::actingAs($this->kasun, ['role:kasun', '*']);
 
-        $this->postJson("/api/kasun/applications/{$application->id}/survey", [])
-            ->assertStatus(501)
-            ->assertJsonPath('message', 'Sedang direfaktor (Langkah 7)');
+        $this->postJson("/api/kasun/applications/{$application->id}/survey", [
+            'recommendation' => 'TIDAK_LAYAK',
+            'answers' => [],
+            'notes' => 'Catatan hasil survei',
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'SURVEYED');
+
+        $this->assertDatabaseCount('verifications', 1);
+        $this->assertDatabaseHas('verifications', [
+            'application_id' => $application->id,
+            'verifier_id' => $this->kasun->id,
+            'recommendation' => 'TIDAK_LAYAK',
+            'notes' => 'Catatan hasil survei',
+        ]);
     }
 
     public function test_kasun_without_assigned_hamlet_cannot_list_all_applications(): void

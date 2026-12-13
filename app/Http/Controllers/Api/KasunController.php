@@ -4,16 +4,25 @@ namespace App\Http\Controllers\Api;
 
 use App\Enums\ApplicationStatus;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Api\CompleteApplicationDataRequest;
+use App\Http\Requests\Api\SubmitKasunSurveyRequest;
+use App\Http\Resources\KasunApplicationDetailResource;
+use App\Http\Resources\KasunApplicationSummaryResource;
 use App\Models\Application;
 use App\Models\AuditLog;
+use App\Models\SurveyCriterion;
+use App\Policies\ApplicationPolicy;
 use App\Services\ExportService;
 use App\Services\VerificationService;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 class KasunController extends Controller
 {
-    public function __construct(private VerificationService $verificationService)
-    {
+    public function __construct(
+        private VerificationService $verificationService,
+        private ApplicationPolicy $applicationPolicy
+    ) {
     }
 
     public function queue(Request $request)
@@ -22,28 +31,112 @@ class KasunController extends Controller
         abort_unless($user && $user->role === 'kasun', 403, 'Antrean survei hanya dapat diakses akun Kasun.');
         abort_unless($user->hamlet_id, 403, 'Akun Kasun belum memiliki wilayah dusun yang ditetapkan.');
 
-        $query = Application::with([
-            'beneficiary',
-            'hamlet',
-            'latestVerification.verifier',
-            'auditLogs' => fn ($logs) => $logs->latest(),
-        ])->where('hamlet_id', $user->hamlet_id);
+        $validated = $request->validate([
+            'status' => [
+                'sometimes',
+                Rule::in([
+                    ApplicationStatus::SUBMITTED->value,
+                    ApplicationStatus::NEEDS_COMPLETION->value,
+                ]),
+            ],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+        ], [
+            'status.in' => 'Status antrean tidak valid.',
+            'per_page.min' => 'Jumlah per halaman minimal 1.',
+            'per_page.max' => 'Jumlah per halaman maksimal 100.',
+        ]);
 
-        if ($request->has('status')) {
-            $query->where('status', $request->input('status'));
+        $baseQuery = Application::query()
+            ->where('hamlet_id', $user->hamlet_id)
+            ->whereIn('status', [
+                ApplicationStatus::SUBMITTED->value,
+                ApplicationStatus::NEEDS_COMPLETION->value,
+            ]);
+        $counts = (clone $baseQuery)
+            ->selectRaw('status, COUNT(*) as aggregate')
+            ->groupBy('status')
+            ->pluck('aggregate', 'status');
+
+        $query = (clone $baseQuery)->with('beneficiary');
+        if (isset($validated['status'])) {
+            $query->where('status', $validated['status']);
         }
 
-        $applications = $query->latest('submitted_at')->get();
+        $applications = $query
+            ->orderByDesc('submitted_at')
+            ->orderByDesc('id')
+            ->paginate($validated['per_page'] ?? 15);
 
         return response()->json([
             'success' => true,
-            'data' => $applications,
-            'counts' => [
-                'total' => $applications->count(),
-                'submitted' => $applications->where('status', ApplicationStatus::SUBMITTED)->count(),
-                'surveyed' => $applications->where('status', ApplicationStatus::SURVEYED)->count(),
-                'needs_completion' => $applications->where('status', ApplicationStatus::NEEDS_COMPLETION)->count(),
+            'data' => KasunApplicationSummaryResource::collection(
+                $applications->getCollection()
+            )->resolve($request),
+            'meta' => [
+                'current_page' => $applications->currentPage(),
+                'last_page' => $applications->lastPage(),
+                'per_page' => $applications->perPage(),
+                'total' => $applications->total(),
             ],
+            'counts' => [
+                'total' => (int) $counts->sum(),
+                'submitted' => (int) ($counts[ApplicationStatus::SUBMITTED->value] ?? 0),
+                'needs_completion' => (int) ($counts[ApplicationStatus::NEEDS_COMPLETION->value] ?? 0),
+            ],
+        ]);
+    }
+
+    public function showApplication(Request $request, int $id)
+    {
+        $application = Application::query()
+            ->with([
+                'beneficiary',
+                'hamlet',
+                'documents:id,application_id,document_type,original_filename,file_size,mime_type,created_at',
+                'verifications' => fn ($query) => $query
+                    ->with('verifier:id,name')
+                    ->orderBy('surveyed_at')
+                    ->orderBy('id'),
+            ])
+            ->findOrFail($id);
+
+        abort_unless(
+            $this->applicationPolicy->accessKasun($request->user(), $application),
+            403
+        );
+
+        return response()->json([
+            'success' => true,
+            'data' => (new KasunApplicationDetailResource($application))->resolve($request),
+        ]);
+    }
+
+    public function surveyCriteria(Request $request)
+    {
+        $validated = $request->validate([
+            'type' => ['required', Rule::in(['RTLH', 'DISABILITAS'])],
+        ], [
+            'type.required' => 'Jenis bantuan wajib dipilih.',
+            'type.in' => 'Jenis bantuan tidak valid.',
+        ]);
+
+        $criteria = SurveyCriterion::active()
+            ->forType($validated['type'])
+            ->orderBy('sort_order')
+            ->orderBy('id')
+            ->get(['id', 'type', 'label', 'input_type', 'options', 'sort_order'])
+            ->map(fn (SurveyCriterion $criterion) => [
+                'id' => $criterion->id,
+                'type' => $criterion->type?->value,
+                'label' => $criterion->label,
+                'input_type' => $criterion->input_type?->value,
+                'options' => $criterion->options,
+                'sort_order' => $criterion->sort_order,
+            ]);
+
+        return response()->json([
+            'success' => true,
+            'data' => $criteria,
         ]);
     }
 
@@ -82,9 +175,58 @@ class KasunController extends Controller
         ]);
     }
 
-    public function submitSurvey(Request $_request, int $_id)
+    public function submitSurvey(SubmitKasunSurveyRequest $request, int $id)
     {
-        return $this->verificationService->submitKasunSurvey();
+        $application = Application::query()->findOrFail($id);
+        abort_unless(
+            $this->applicationPolicy->accessKasun($request->user(), $application),
+            403
+        );
+
+        $application = $this->verificationService->submitKasunSurvey(
+            $application,
+            $request->user(),
+            $request->validated(),
+            $request->file('photos', [])
+        );
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Hasil survei berhasil disimpan.',
+            'data' => [
+                'id' => $application->id,
+                'ticket_number' => $application->ticket_number,
+                'status' => $application->status?->value,
+                'status_label' => $application->status?->label(),
+            ],
+        ]);
+    }
+
+    public function completeData(CompleteApplicationDataRequest $request, int $id)
+    {
+        $application = Application::query()->findOrFail($id);
+        abort_unless(
+            $this->applicationPolicy->accessKasun($request->user(), $application),
+            403
+        );
+
+        $application = $this->verificationService->completeApplicationData(
+            $application,
+            $request->user(),
+            $request->validated(),
+            $request->file('documents', [])
+        );
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Data pengajuan berhasil dilengkapi dan dikirim kembali ke antrean survei.',
+            'data' => [
+                'id' => $application->id,
+                'ticket_number' => $application->ticket_number,
+                'status' => $application->status?->value,
+                'status_label' => $application->status?->label(),
+            ],
+        ]);
     }
 
     public function export(Request $request, ExportService $exportService)
