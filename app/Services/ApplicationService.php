@@ -142,6 +142,7 @@ class ApplicationService
 
         AuditLog::create([
             'application_id' => $application->id,
+            'user_id' => $meta['actor_user_id'] ?? null,
             'actor_name' => $actor ?? 'System',
             'action' => 'STATUS_CHANGED',
             'entity_type' => Application::class,

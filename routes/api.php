@@ -7,6 +7,9 @@ use App\Http\Controllers\Api\DesaController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\DocumentController;
 use App\Http\Controllers\Api\AdminController;
+use App\Http\Controllers\Api\ForwardTargetController;
+use App\Http\Controllers\Api\SurveyCriterionController;
+use App\Http\Controllers\Api\DocumentRequirementController;
 
 /*
 |--------------------------------------------------------------------------
@@ -69,10 +72,32 @@ Route::prefix('kasun')->middleware(['auth:sanctum', 'role:kasun'])->group(functi
 // Pemerintah Desa (Kasi Kesra, Sekdes, Kades, Admin) - Dilindungi Sanctum & Peran Desa
 Route::prefix('desa')->middleware(['auth:sanctum', 'role:admin'])->group(function () {
     Route::get('/dashboard', [DesaController::class, 'dashboard']);
+    Route::get('/applications/{id}', [DesaController::class, 'showApplication']);
     Route::post('/applications/{id}/verify', [DesaController::class, 'verify']);
     Route::post('/applications/{id}/forward', [DesaController::class, 'forward']);
     Route::get('/reports/beneficiaries/export', [DesaController::class, 'exportBeneficiaries']);
+    Route::get('/reports/recap', [DesaController::class, 'recap']);
     Route::get('/documents/{id}', [DocumentController::class, 'downloadForDesa']);
+
+    Route::get('/forward-targets', [ForwardTargetController::class, 'index']);
+    Route::post('/forward-targets', [ForwardTargetController::class, 'store']);
+    Route::get('/forward-targets/{id}', [ForwardTargetController::class, 'show']);
+    Route::put('/forward-targets/{id}', [ForwardTargetController::class, 'update']);
+    Route::delete('/forward-targets/{id}', [ForwardTargetController::class, 'destroy']);
+
+    Route::get('/survey-criteria', [SurveyCriterionController::class, 'index']);
+    Route::post('/survey-criteria', [SurveyCriterionController::class, 'store']);
+    Route::post('/survey-criteria/reorder', [SurveyCriterionController::class, 'reorder']);
+    Route::get('/survey-criteria/{id}', [SurveyCriterionController::class, 'show']);
+    Route::put('/survey-criteria/{id}', [SurveyCriterionController::class, 'update']);
+    Route::delete('/survey-criteria/{id}', [SurveyCriterionController::class, 'destroy']);
+
+    Route::get('/document-requirements', [DocumentRequirementController::class, 'index']);
+    Route::post('/document-requirements', [DocumentRequirementController::class, 'store']);
+    Route::post('/document-requirements/bulk', [DocumentRequirementController::class, 'bulk']);
+    Route::get('/document-requirements/{id}', [DocumentRequirementController::class, 'show']);
+    Route::put('/document-requirements/{id}', [DocumentRequirementController::class, 'update']);
+    Route::delete('/document-requirements/{id}', [DocumentRequirementController::class, 'destroy']);
 });
 
 Route::delete('/documents/{id}', [DocumentController::class, 'destroy'])->middleware('auth:sanctum');

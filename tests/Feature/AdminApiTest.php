@@ -141,15 +141,22 @@ class AdminApiTest extends TestCase
         foreach ([$this->admin, $this->desaAdmin] as $user) {
             Sanctum::actingAs($user, ["role:{$user->role}", '*']);
 
-            $this->getJson('/api/desa/dashboard')
+            $this->getJson('/api/desa/dashboard?status=FORWARDED')
                 ->assertOk()
                 ->assertJsonPath('data.0.assistance_type', 'DISABILITAS')
                 ->assertJsonPath('data.0.status', 'FORWARDED')
-                ->assertJsonPath('data.0.beneficiary.name', 'Ibu Siti Aminah')
-                ->assertJsonPath('data.0.beneficiary.nik', '3506121405850001')
+                ->assertJsonPath('data.0.beneficiary_name', 'Ibu Siti Aminah')
+                ->assertJsonPath('data.0.nik_masked', '350612****')
                 ->assertJsonPath('data.0.hamlet.name', 'Dusun Kalasan')
-                ->assertJsonPath('data.0.latest_verification.answers.disabilityLevel', 'sedang_ketergantungan')
-                ->assertJsonMissingPath('data.0.latest_verification.calculated_score');
+                ->assertJsonMissingPath('data.0.beneficiary.nik')
+                ->assertJsonMissingPath('data.0.latest_verification')
+                ->assertDontSee('3506121405850001', false);
+
+            $this->getJson("/api/desa/applications/{$application->id}")
+                ->assertOk()
+                ->assertJsonPath('data.beneficiary.nik', '3506121405850001')
+                ->assertJsonPath('data.surveys.0.answers.0.value', 'sedang_ketergantungan')
+                ->assertJsonMissingPath('data.surveys.0.calculated_score');
         }
     }
 

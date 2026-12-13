@@ -89,6 +89,8 @@ class VerificationService
                         'FOTO_SURVEI',
                         $kasun
                     );
+                    $document->description = 'verification_id:' . $verification->id;
+                    $document->save();
                     $storedDocuments[] = $document;
 
                     if (!str_starts_with((string) $document->mime_type, 'image/')) {
