@@ -15,12 +15,43 @@ class WhatsAppNotificationService
      */
     public function sendOtp(string $phone, string $otpCode, ?string $recipientName = null): Notification
     {
+        $key = (string) config('app.key');
+        if ($key === '') {
+            throw new \RuntimeException('APP_KEY harus dikonfigurasi untuk menyimpan hash OTP.');
+        }
+
         $message = "*SAPA-JARAK — PEMERINTAH DESA JARAK*\n\n"
                  . "Kode verifikasi (OTP) pengajuan bantuan Anda:\n"
                  . "*{$otpCode}*\n\n"
                  . "Gunakan kode ini untuk menyelesaikan permohonan. Kode berlaku selama 10 menit. Jangan berikan kode ini kepada orang lain.";
 
-        return $this->dispatchMessage($phone, $recipientName, 'OTP_VERIFICATION', $message, null, $otpCode);
+        return $this->dispatchMessage(
+            $phone,
+            $recipientName,
+            'OTP_VERIFICATION',
+            $message,
+            null,
+            hash_hmac('sha256', $otpCode, $key),
+            'Kode OTP telah dikirim melalui WhatsApp.'
+        );
+    }
+
+    public function notifyApplicationReceived(Application $application): Notification
+    {
+        $name = $application->reporter_name ?? 'Warga';
+        $type = $application->assistance_type?->label() ?? 'Bantuan';
+        $message = "*SAPA-JARAK — PENGAJUAN DITERIMA*\n\n"
+                 . "Yth. Bpk/Ibu *{$name}*, pengajuan {$type} Anda telah diterima.\n"
+                 . "Nomor tiket: *{$application->ticket_number}*.\n"
+                 . "Simpan nomor tiket untuk melihat status pengajuan.";
+
+        return $this->dispatchMessage(
+            (string) $application->reporter_phone,
+            $name,
+            'APPLICATION_RECEIVED',
+            $message,
+            $application->id
+        );
     }
 
     /**
@@ -61,16 +92,26 @@ class WhatsAppNotificationService
     /**
      * Internal dispatcher supporting simulation mode or external gateway API.
      */
-    protected function dispatchMessage(string $phone, ?string $name, string $eventType, string $message, ?int $applicationId = null, ?string $otp = null): Notification
+    protected function dispatchMessage(
+        string $phone,
+        ?string $name,
+        string $eventType,
+        string $message,
+        ?int $applicationId = null,
+        ?string $otpCodeHash = null,
+        ?string $storedMessage = null
+    ): Notification
     {
         $simulation = (bool) config('services.whatsapp.simulation', false);
         $status = 'FAILED';
         $sentAt = null;
 
-        if ($simulation && app()->environment(['local', 'testing'])) {
+        if ($simulation && app()->environment('production')) {
+            throw new \LogicException('Mode simulasi WhatsApp tidak boleh aktif di production.');
+        }
+
+        if ($simulation) {
             $status = 'QUEUED';
-        } elseif ($simulation) {
-            Log::error('WhatsApp simulation is disabled outside local and testing environments.');
         } else {
             $token = trim((string) config('services.whatsapp.token', ''));
             $url = trim((string) config('services.whatsapp.url', ''));
@@ -112,10 +153,10 @@ class WhatsAppNotificationService
             'recipient_name' => $name,
             'channel' => 'WHATSAPP',
             'event_type' => $eventType,
-            'message' => $message,
+            'message' => $storedMessage ?? $message,
             'status' => $status,
-            'otp_code' => $otp,
-            'otp_expires_at' => $otp ? now()->addMinutes(10) : null,
+            'otp_code' => $otpCodeHash,
+            'otp_expires_at' => $otpCodeHash ? now()->addMinutes(10) : null,
             'sent_at' => $sentAt,
         ]);
     }

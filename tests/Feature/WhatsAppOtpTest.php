@@ -39,8 +39,12 @@ class WhatsAppOtpTest extends TestCase
             ->assertJsonPath('simulated', false)
             ->assertJsonMissingPath('simulation_otp');
 
-        Http::assertSent(function (ClientRequest $request): bool {
+        $sentOtp = null;
+        Http::assertSent(function (ClientRequest $request) use (&$sentOtp): bool {
             $body = $request->body();
+            if (preg_match('/\*([0-9]{6})\*/', $body, $matches)) {
+                $sentOtp = $matches[1];
+            }
 
             return $request->method() === 'POST'
                 && $request->url() === 'https://api.fonnte.test/send'
@@ -57,6 +61,12 @@ class WhatsAppOtpTest extends TestCase
             'event_type' => 'OTP_VERIFICATION',
             'status' => 'SENT',
         ]);
+
+        $notification = Notification::where('event_type', 'OTP_VERIFICATION')->firstOrFail();
+        $this->assertMatchesRegularExpression('/^[a-f0-9]{64}$/', $notification->otp_code);
+        $this->assertNotNull($sentOtp);
+        $this->assertNotSame($sentOtp, $notification->otp_code);
+        $this->assertStringNotContainsString($sentOtp, $notification->message);
     }
 
     public function test_provider_rejection_returns_an_error_and_does_not_mark_the_otp_sent(): void
@@ -102,11 +112,11 @@ class WhatsAppOtpTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_public_application_submission_is_stubbed_until_step_six(): void
+    public function test_public_application_submission_validates_multipart_fields(): void
     {
         $this->postJson('/api/public/applications', [])
-            ->assertStatus(501)
-            ->assertJsonPath('message', 'Pengajuan dengan lampiran multipart sedang direfaktor (Langkah 6).');
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['assistance_type', 'reporter_name', 'reporter_phone', 'otp_code']);
 
         $this->assertDatabaseCount('applications', 0);
     }

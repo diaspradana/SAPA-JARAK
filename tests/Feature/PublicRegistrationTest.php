@@ -99,11 +99,11 @@ class PublicRegistrationTest extends TestCase
         $this->assertDatabaseMissing('users', ['phone' => '081234567896']);
     }
 
-    public function test_application_submission_is_stubbed_until_multipart_documents_are_implemented(): void
+    public function test_public_application_submission_rejects_missing_required_fields(): void
     {
         $this->postJson('/api/public/applications', [])
-            ->assertStatus(501)
-            ->assertJsonPath('message', 'Pengajuan dengan lampiran multipart sedang direfaktor (Langkah 6).');
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['assistance_type', 'reporter_name', 'reporter_phone', 'otp_code']);
 
         $this->assertDatabaseCount('applications', 0);
     }

@@ -8,6 +8,7 @@ use App\Models\DocumentRequirement;
 use App\Models\User;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -16,6 +17,7 @@ use Intervention\Image\Exceptions\EncoderException;
 use Intervention\Image\Exceptions\ImageDecoderException;
 use Intervention\Image\ImageManager;
 use RuntimeException;
+use Throwable;
 
 class DocumentService
 {
@@ -63,8 +65,24 @@ class DocumentService
                 'uploaded_by' => $uploader?->id,
             ]);
 
-            if (!Storage::disk('private_documents')->put($path, $storedBytes)) {
-                throw new RuntimeException('Berkas tidak dapat disimpan ke disk privat.');
+            $disk = Storage::disk('private_documents');
+            try {
+                if (!$disk->put($path, $storedBytes)) {
+                    throw new RuntimeException('Berkas tidak dapat disimpan ke disk privat.');
+                }
+            } catch (Throwable $exception) {
+                if ($disk->exists($path)) {
+                    try {
+                        $disk->delete($path);
+                    } catch (Throwable $cleanupException) {
+                        Log::critical('Gagal membersihkan berkas parsial pada disk privat.', [
+                            'file_path' => $path,
+                            'exception' => $cleanupException->getMessage(),
+                        ]);
+                    }
+                }
+
+                throw $exception;
             }
 
             return $document;
@@ -148,7 +166,9 @@ class DocumentService
                 throw new RuntimeException('Berkas tidak dapat dihapus dari disk privat.');
             }
 
-            $document->deleteOrFail();
+            if (Document::whereKey($document->getKey())->exists()) {
+                $document->deleteOrFail();
+            }
         });
     }
 

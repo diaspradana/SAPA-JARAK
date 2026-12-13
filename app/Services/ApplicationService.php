@@ -10,6 +10,7 @@ use App\Models\Hamlet;
 use App\Models\Notification;
 use App\Models\AuditLog;
 use Illuminate\Support\Facades\DB;
+use RuntimeException;
 
 class ApplicationService
 {
@@ -22,15 +23,10 @@ class ApplicationService
         'REJECTED' => [],
     ];
 
-    /**
-     * Generate standard ticket number: #JRK-{DUSUN_CODE}-{YEAR}-{SEQ}
-     * e.g. #JRK-KLS-2026-009
-     */
-    public function generateTicketNumber(Hamlet $hamlet): string
+    public function generateTicketNumber(): string
     {
-        $year = date('Y');
-        $code = strtoupper($hamlet->code ?? 'DS');
-        $prefix = "#JRK-{$code}-{$year}-";
+        $year = now()->format('Y');
+        $prefix = "SPJ-{$year}-";
         $lastSequence = 0;
 
         $tickets = Application::withTrashed()
@@ -38,13 +34,16 @@ class ApplicationService
             ->pluck('ticket_number');
 
         foreach ($tickets as $ticket) {
-            if (preg_match('/^' . preg_quote($prefix, '/') . '(\d+)$/', $ticket, $matches)) {
+            if (preg_match('/^' . preg_quote($prefix, '/') . '(\d{4})$/', $ticket, $matches)) {
                 $lastSequence = max($lastSequence, (int) $matches[1]);
             }
         }
 
-        $sequence = str_pad($lastSequence + 1, 3, '0', STR_PAD_LEFT);
-        return "#JRK-{$code}-{$year}-{$sequence}";
+        if ($lastSequence >= 9999) {
+            throw new RuntimeException("Nomor tiket untuk tahun {$year} telah mencapai batas.");
+        }
+
+        return $prefix . str_pad((string) ($lastSequence + 1), 4, '0', STR_PAD_LEFT);
     }
 
     /**
@@ -57,24 +56,22 @@ class ApplicationService
                 ->lockForUpdate()
                 ->firstOrFail();
 
-            // 1. Create / find beneficiary
-            $beneficiary = Beneficiary::create([
-                'name' => $data['beneficiary_name'],
-                'nik' => $data['nik'] ?? null,
-                'kk_number' => $data['kk_number'] ?? null,
-                'phone' => $data['beneficiary_phone'] ?? null,
-                'hamlet_id' => $hamlet->id,
-                'rt' => $data['rt'] ?? '01',
-                'rw' => $data['rw'] ?? '01',
-                'address' => $data['address'] ?? 'Desa Jarak',
-                'is_unregistered' => !empty($data['is_unregistered']),
-                'dtks_status' => $data['dtks_status'] ?? 'Belum Terdaftar',
-            ]);
+            $beneficiary = isset($data['beneficiary_id'])
+                ? Beneficiary::whereKey($data['beneficiary_id'])->lockForUpdate()->firstOrFail()
+                : Beneficiary::create([
+                    'name' => $data['beneficiary_name'],
+                    'nik' => $data['nik'] ?? null,
+                    'kk_number' => $data['kk_number'] ?? null,
+                    'phone' => $data['beneficiary_phone'] ?? null,
+                    'hamlet_id' => $hamlet->id,
+                    'rt' => $data['rt'] ?? '01',
+                    'rw' => $data['rw'] ?? '01',
+                    'address' => $data['address'] ?? 'Desa Jarak',
+                    'is_unregistered' => !empty($data['is_unregistered']),
+                    'dtks_status' => $data['dtks_status'] ?? 'Belum Terdaftar',
+                ]);
 
-            // 2. Generate ticket while holding the hamlet row lock.
-            $ticket = $this->generateTicketNumber($hamlet);
-
-            // 3. Create Application
+            $ticket = $this->generateTicketNumber();
             $application = Application::create([
                 'ticket_number' => $ticket,
                 'beneficiary_id' => $beneficiary->id,
@@ -84,23 +81,26 @@ class ApplicationService
                 'reporter_relationship' => $data['reporter_relationship'] ?? 'Diri Sendiri',
                 'assistance_type' => $data['assistance_type'],
                 'status' => ApplicationStatus::SUBMITTED,
+                'is_on_behalf' => $data['is_on_behalf'] ?? false,
+                'status_note' => $data['status_note'] ?? null,
                 'description' => $data['description'] ?? null,
                 'needs_description' => $data['needs_description'] ?? null,
                 'assistance_details' => $data['assistance_details'] ?? null,
+                'latitude' => $data['latitude'] ?? null,
+                'longitude' => $data['longitude'] ?? null,
                 'submitted_at' => now(),
             ]);
 
-            // 4. Log audit
             AuditLog::create([
                 'application_id' => $application->id,
                 'actor_name' => $application->reporter_name,
-                'action' => 'APPLICATION_SUBMITTED',
+                'action' => 'SUBMITTED',
                 'entity_type' => Application::class,
                 'entity_id' => $application->id,
                 'new_values' => [
-                    'ticket' => $ticket,
-                    'type' => $application->assistance_type,
-                    'beneficiary' => $beneficiary->name,
+                    'ticket_number' => $ticket,
+                    'assistance_type' => $application->assistance_type?->value,
+                    'status' => ApplicationStatus::SUBMITTED->value,
                 ],
                 'ip_address' => request()->ip(),
                 'user_agent' => request()->userAgent(),
@@ -133,9 +133,10 @@ class ApplicationService
             throw new InvalidApplicationStatusTransitionException((string) $rawStatus, $newStatus->value);
         }
 
+        $changedAt = now();
         $application->status = $newStatus;
         if ($newStatus === ApplicationStatus::VERIFIED) {
-            $application->verified_at = now();
+            $application->verified_at = $changedAt;
         }
         $application->save();
 
@@ -146,7 +147,11 @@ class ApplicationService
             'entity_type' => Application::class,
             'entity_id' => $application->id,
             'old_values' => ['status' => $oldStatus->value],
-            'new_values' => ['status' => $newStatus->value, 'meta' => $meta],
+            'new_values' => [
+                'status' => $newStatus->value,
+                'changed_at' => $changedAt->toISOString(),
+                'meta' => $meta,
+            ],
             'ip_address' => request()->ip(),
             'user_agent' => request()->userAgent(),
         ]);

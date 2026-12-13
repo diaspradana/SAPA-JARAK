@@ -110,8 +110,9 @@ Pemberitahuan ke warga setiap status berubah, termasuk saat pengajuan diteruskan
 - Seluruh dokumen (KTP, KK, foto) disimpan di **storage privat**, tanpa salinan publik, dan hanya dapat diakses melalui endpoint terotorisasi.
 - Kasun hanya dapat melihat data dan dokumen pengajuan dari dusunnya; Pemerintah Desa dapat melihat pengajuan untuk tugas verifikasi.
 - Halaman pelacakan publik hanya menampilkan informasi status yang diperlukan, tanpa NIK, KK, alamat lengkap, nomor telepon, atau dokumen.
-- Portal warga hanya menampilkan riwayat/status pengajuan milik akun warga tersebut; tidak menampilkan dana atau dokumen pemohon lain.
+- Portal warga hanya menampilkan riwayat/status pengajuan dengan `reporter_phone` yang cocok dengan nomor akun terverifikasi; NIK tidak digunakan untuk mengaitkan akun dan penerima. Tidak menampilkan data pribadi, dana, atau dokumen.
 - OTP disimpan sebagai hash, bukan plaintext. Bypass OTP `123456` hanya diizinkan pada environment `testing`.
+- Rate limiter OTP menggunakan cache. Production wajib memakai cache persisten dan bersama seperti Redis atau database, bukan `array`. Reset cache menghapus counter percobaan salah; OTP tetap kedaluwarsa dalam 10 menit, tetapi dapat menerima hingga lima percobaan baru sebelum kedaluwarsa.
 - Aktivitas petugas dicatat di audit log.
 
 ### 8. 🧩 Data dan Peran
@@ -254,6 +255,8 @@ Aplikasi di `http://localhost:8000`, health check di `/up`. Mode pengembangan: `
 |---|---|---|
 | GET | `/applications` | Riwayat dan status pengajuan milik warga yang login |
 | GET | `/notifications` | Notifikasi milik warga yang login |
+| POST | `/phone/otp/request` | Minta OTP untuk memverifikasi nomor akun |
+| POST | `/phone/verify` | Verifikasi nomor akun melalui OTP |
 
 ### Kepala Dusun (`/api/kasun`)
 

@@ -16,8 +16,14 @@ use App\Http\Controllers\Api\AdminController;
 
 // Warga (Citizen) Authenticated Routes - Portal Mandiri Warga Masyarakat
 Route::prefix('warga')->middleware('auth:sanctum')->group(function () {
-    Route::get('/applications', [PublicApplicationController::class, 'myApplications']);
-    Route::get('/notifications', [PublicApplicationController::class, 'myNotifications']);
+    Route::get('/applications', [PublicApplicationController::class, 'myApplications'])
+        ->middleware('role:public');
+    Route::get('/notifications', [PublicApplicationController::class, 'myNotifications'])
+        ->middleware('role:public');
+    Route::post('/phone/otp/request', [PublicApplicationController::class, 'requestWargaPhoneOtp'])
+        ->middleware(['role:public', 'throttle:public-otp-request']);
+    Route::post('/phone/verify', [PublicApplicationController::class, 'verifyWargaPhone'])
+        ->middleware(['role:public', 'throttle:warga-phone-verify']);
     Route::post('/pengaduan', [PublicApplicationController::class, 'submitPengaduan']);
     Route::put('/profile', [PublicApplicationController::class, 'updateProfile']);
 });
@@ -25,9 +31,13 @@ Route::prefix('warga')->middleware('auth:sanctum')->group(function () {
 // Public Routes (Masyarakat / Pelapor) - Bebas Akses Tanpa Autentikasi
 Route::prefix('public')->group(function () {
     Route::get('/hamlets', [PublicApplicationController::class, 'hamlets']);
-    Route::post('/otp/request', [PublicApplicationController::class, 'requestOtp']);
-    Route::post('/applications', [PublicApplicationController::class, 'submit']);
-    Route::get('/applications/track/{ticket}', [PublicApplicationController::class, 'track']);
+    Route::get('/form-config', [PublicApplicationController::class, 'formConfig']);
+    Route::post('/otp/request', [PublicApplicationController::class, 'requestOtp'])
+        ->middleware('throttle:public-otp-request');
+    Route::post('/applications', [PublicApplicationController::class, 'submit'])
+        ->middleware('throttle:public-submit');
+    Route::get('/applications/track/{ticket}', [PublicApplicationController::class, 'track'])
+        ->middleware('throttle:public-track');
 });
 
 // Auth Routes (Login Resmi & Demo Switcher)

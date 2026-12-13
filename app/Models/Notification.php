@@ -27,6 +27,10 @@ class Notification extends Model
         'sent_at' => 'datetime',
     ];
 
+    protected $hidden = [
+        'otp_code',
+    ];
+
     public function application()
     {
         return $this->belongsTo(Application::class);
