@@ -18,21 +18,22 @@ class Verification extends Model
         'verification_level',
         'latitude',
         'longitude',
-        'parameters_checklist',
         'answers',
-        'calculated_score',
         'recommendation',
         'notes',
-        'signature_svg',
         'verified_at',
         'surveyed_at',
     ];
 
+    protected $hidden = [
+        'parameters_checklist',
+        'calculated_score',
+        'signature_svg',
+    ];
+
     protected $casts = [
         'recommendation' => SafeEnumCast::class . ':' . Recommendation::class,
-        'parameters_checklist' => 'array',
         'answers' => 'array',
-        'calculated_score' => 'integer',
         'latitude' => 'float',
         'longitude' => 'float',
         'verified_at' => 'datetime',

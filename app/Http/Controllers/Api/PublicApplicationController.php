@@ -160,9 +160,6 @@ class PublicApplicationController extends Controller
             'beneficiary',
             'hamlet',
             'latestVerification.verifier',
-            'funding',
-            'procurement',
-            'handover',
             'documents' => fn($q) => $q->where('visibility', 'PUBLIC_MASKED'),
             'auditLogs' => fn($q) => $q->latest()
         ])->where('ticket_number', $ticket)->first();
@@ -192,26 +189,6 @@ class PublicApplicationController extends Controller
     }
 
     /**
-     * Download registration receipt as server-side generated PDF.
-     */
-    public function downloadReceiptPdf(string $ticket, \App\Services\PdfService $pdfService)
-    {
-        $normalizedTicket = ltrim($ticket, '#');
-        $application = Application::with(['beneficiary', 'hamlet'])
-            ->where('ticket_number', $normalizedTicket)
-            ->orWhere('ticket_number', "#{$normalizedTicket}")
-            ->first();
-
-        if (!$application) {
-            return response()->json([
-                'success' => false,
-                'message' => "Pengajuan dengan nomor tiket {$ticket} tidak ditemukan.",
-            ], 404);
-        }
-
-        return $pdfService->generateReceiptPdf($application);
-    }
-    /**
      * Get all applications belonging to the authenticated warga.
      */
     public function myApplications(Request $request)
@@ -221,9 +198,6 @@ class PublicApplicationController extends Controller
             'beneficiary',
             'hamlet',
             'latestVerification.verifier',
-            'funding',
-            'procurement',
-            'handover',
             'auditLogs' => fn ($q) => $q->latest(),
             'documents' => fn($q) => $q->where('visibility', 'PUBLIC_MASKED'),
         ])

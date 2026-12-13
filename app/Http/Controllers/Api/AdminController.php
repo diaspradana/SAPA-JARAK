@@ -294,8 +294,10 @@ class AdminController extends Controller
         $appStats = [
             'total' => Application::count(),
             'submitted' => Application::where('status', 'SUBMITTED')->count(),
-            'approved' => Application::whereIn('status', ['APPROVED', 'FUNDING_ALLOCATED', 'PROCUREMENT_IN_PROGRESS', 'READY_FOR_HANDOVER'])->count(),
-            'completed' => Application::where('status', 'COMPLETED')->count(),
+            'surveyed' => Application::where('status', 'SURVEYED')->count(),
+            'needs_completion' => Application::where('status', 'NEEDS_COMPLETION')->count(),
+            'verified' => Application::where('status', 'VERIFIED')->count(),
+            'forwarded' => Application::where('status', 'FORWARDED')->count(),
             'rejected' => Application::where('status', 'REJECTED')->count(),
         ];
 
@@ -310,7 +312,6 @@ class AdminController extends Controller
         ];
 
         $villageProfile = Setting::getGroup('village');
-        $scoringSettings = Setting::getGroup('scoring');
 
         return response()->json([
             'success' => true,
@@ -321,7 +322,6 @@ class AdminController extends Controller
                 'audit_logs' => $auditStats,
                 'storage' => $storageStats,
                 'village_profile' => $villageProfile,
-                'scoring' => $scoringSettings,
             ],
         ]);
     }
@@ -721,7 +721,7 @@ class AdminController extends Controller
     }
 
     // -------------------------------------------------------------------------
-    // 3. PENGATURAN SISTEM & PARAMETER SCORING (SETTINGS)
+    // 3. Pengaturan sistem
     // -------------------------------------------------------------------------
 
     /**
@@ -825,7 +825,7 @@ class AdminController extends Controller
             $currentSetting = Setting::where('key', $key)->first();
             $oldValues[$key] = $currentSetting ? Setting::get($key) : null;
 
-            // Auto-group based on prefix e.g. village.*, scoring.*, notification.*
+            // Auto-group based on the setting key prefix.
             $prefix = explode('.', $key)[0] ?? 'general';
 
             Setting::set($key, $value, $currentSetting?->group ?? $prefix);
@@ -847,7 +847,7 @@ class AdminController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => 'Konfigurasi pengaturan administrasi dan scoring berhasil diperbarui.',
+            'message' => 'Konfigurasi pengaturan administrasi berhasil diperbarui.',
             'data' => Setting::getAllGrouped(),
         ]);
     }

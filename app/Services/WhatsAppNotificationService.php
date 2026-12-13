@@ -31,20 +31,15 @@ class WhatsAppNotificationService
         $phone = $application->reporter_phone ?? ($application->beneficiary->phone ?? '081234567890');
         $name = $application->reporter_name ?? $application->beneficiary->name;
         $ticket = $application->ticket_number;
-        $type = $application->assistance_type === 'RTLH' ? 'Rehabilitasi RTLH' : 'Alat Bantu Disabilitas';
+        $type = $application->assistance_type?->label() ?? 'Bantuan';
 
         $statusText = match ($newStatus) {
-            'SUBMITTED' => 'Diterima di Sistem',
-            'WAITING_KASUN_VERIFICATION' => 'Menunggu Jadwal Verifikasi Kasun',
-            'KASUN_VERIFICATION' => 'Kasun Sedang Meninjau Lokasi Faktual',
-            'RETURNED_WITH_NOTES' => 'Dikembalikan untuk Klarifikasi/Perbaikan',
-            'FORWARDED_TO_VILLAGE' => 'Direkomendasikan ke Pemerintah Desa',
-            'VILLAGE_REVIEW' => 'Sedang Diverifikasi Tim Desa & Musdes',
-            'APPROVED' => 'Disetujui & Ditetapkan Pagu Anggaran',
-            'PROCUREMENT_IN_PROGRESS' => 'Pengadaan / Pengerjaan Material Dimulai',
-            'READY_FOR_HANDOVER' => 'Selesai Fisik & Menunggu Penandatanganan BAST',
-            'COMPLETED' => 'Selesai & Diserahterimakan',
-            'REJECTED' => 'Belum Memenuhi Kriteria Musdes',
+            'SUBMITTED' => 'Pengajuan diterima',
+            'SURVEYED' => 'Survei lapangan selesai',
+            'NEEDS_COMPLETION' => 'Memerlukan kelengkapan',
+            'VERIFIED' => 'Terverifikasi oleh Pemerintah Desa',
+            'FORWARDED' => 'Diteruskan ke dinas',
+            'REJECTED' => 'Pengajuan ditolak',
             default => $newStatus,
         };
 

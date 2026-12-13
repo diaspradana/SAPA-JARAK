@@ -22,18 +22,15 @@ class DocumentController extends Controller
     }
 
     /**
-     * Upload and store a physical document or citizen photo.
-     * Supports multi-part form-data with automatic compression and face blurring.
+     * Upload and store a private document or citizen photo.
      */
     public function upload(Request $request): JsonResponse
     {
         $validated = $request->validate([
             'file' => 'required|file|max:10240|mimes:jpeg,jpg,png,webp,pdf',
-            'document_type' => 'nullable|string|in:FOTO_KONDISI_AWAL,FOTO_SURVEI_KASUN,FOTO_PROGRES_50,FOTO_SELESAI_100,KTP_KK,SURAT_KETERANGAN_DOKTER,BAST_SCAN,KUITANSI_SPJ',
+            'document_type' => 'nullable|string|in:KTP,KK,FOTO_RUMAH,SURAT_DISABILITAS,FOTO_KONDISI',
             'application_id' => 'nullable|integer|exists:applications,id',
             'ticket_number' => 'nullable|string|exists:applications,ticket_number',
-            'visibility' => 'nullable|string|in:PUBLIC_MASKED,INTERNAL_ONLY',
-            'blur_type' => 'nullable|string|in:pixelate,mosaic,gaussian',
             'description' => 'nullable|string|max:500',
         ]);
 
@@ -49,9 +46,7 @@ class DocumentController extends Controller
             $request->file('file'),
             [
                 'application_id' => $applicationId,
-                'document_type' => $validated['document_type'] ?? 'FOTO_KONDISI_AWAL',
-                'visibility' => $validated['visibility'] ?? 'PUBLIC_MASKED',
-                'blur_type' => $validated['blur_type'] ?? 'pixelate',
+                'document_type' => $validated['document_type'] ?? 'FOTO_KONDISI',
                 'description' => $validated['description'] ?? null,
                 'uploaded_by' => $user?->id,
             ],
@@ -60,7 +55,7 @@ class DocumentController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => 'Berkas berhasil diunggah dan diproses ke penyimpanan media.',
+            'message' => 'Berkas berhasil diunggah dan disimpan secara privat.',
             'data' => [
                 'id' => $document->id,
                 'application_id' => $document->application_id,
@@ -71,8 +66,6 @@ class DocumentController extends Controller
                 'mime_type' => $document->mime_type,
                 'visibility' => $document->visibility,
                 'is_image' => $document->is_image,
-                'public_url' => $document->public_url,
-                'has_blurred_public_copy' => !empty($document->public_file_path),
                 'created_at' => $document->created_at,
             ],
         ], 201);

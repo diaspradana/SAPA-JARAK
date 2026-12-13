@@ -159,38 +159,4 @@ class ApplicationService
         return $application->status === ApplicationStatus::FORWARDED;
     }
 
-    /**
-     * @deprecated Use transition() for the revised workflow.
-     */
-    public function updateStatus(Application $application, string $newStatus, ?string $actor = null, ?array $meta = []): Application
-    {
-        $oldStatus = $application->getRawOriginal('status')
-            ?? $application->getAttributes()['status']
-            ?? null;
-        $application->status = $newStatus;
-
-        if ($newStatus === 'KASUN_VERIFICATION' || $newStatus === 'FORWARDED_TO_VILLAGE') {
-            $application->verified_at = now();
-        } elseif ($newStatus === 'APPROVED') {
-            $application->approved_at = now();
-        } elseif ($newStatus === 'COMPLETED') {
-            $application->completed_at = now();
-        }
-
-        $application->save();
-
-        AuditLog::create([
-            'application_id' => $application->id,
-            'actor_name' => $actor ?? 'System',
-            'action' => 'STATUS_CHANGED',
-            'entity_type' => Application::class,
-            'entity_id' => $application->id,
-            'old_values' => ['status' => $oldStatus],
-            'new_values' => ['status' => $newStatus, 'meta' => $meta],
-            'ip_address' => request()->ip(),
-            'user_agent' => request()->userAgent(),
-        ]);
-
-        return $application;
-    }
 }

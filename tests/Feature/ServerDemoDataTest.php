@@ -26,11 +26,6 @@ class ServerDemoDataTest extends TestCase
             ])
             ->assertJsonMissingPath('data.0.password');
 
-        $this->getJson('/api/public/transparency/metrics')
-            ->assertOk()
-            ->assertJsonPath('data.total_applications', 3)
-            ->assertJsonPath('data.total_completed', 1)
-            ->assertJsonPath('data.total_in_progress', 2);
     }
 
     public function test_demo_application_seeder_can_run_repeatedly_without_duplicates(): void
@@ -39,9 +34,9 @@ class ServerDemoDataTest extends TestCase
         $this->seed(DatabaseSeeder::class);
 
         $this->assertSame(3, Application::whereIn('ticket_number', [
-            '#JRK-KLS-2026-009',
-            '#JRK-JL-2026-004',
-            '#JRK-SG-2026-012',
+            'SPJ-2026-0001',
+            'SPJ-2026-0002',
+            'SPJ-2026-0003',
         ])->count());
     }
 
@@ -84,6 +79,7 @@ class ServerDemoDataTest extends TestCase
                 'name' => 'Danang Prasetyo',
                 'email' => 'danang.updated@example.test',
                 'phone' => $warga->phone,
+                'hamlet_id' => $warga->hamlet_id,
                 'nik' => '3506000000000001',
                 'kk_number' => '3506000000000002',
                 'rt' => '02',

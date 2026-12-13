@@ -2,7 +2,6 @@
 
 use Illuminate\Support\Facades\Route;
 use App\Http\Controllers\Api\PublicApplicationController;
-use App\Http\Controllers\Api\PublicTransparencyController;
 use App\Http\Controllers\Api\KasunController;
 use App\Http\Controllers\Api\DesaController;
 use App\Http\Controllers\Api\AuthController;
@@ -29,10 +28,6 @@ Route::prefix('public')->group(function () {
     Route::post('/otp/request', [PublicApplicationController::class, 'requestOtp']);
     Route::post('/applications', [PublicApplicationController::class, 'submit']);
     Route::get('/applications/track/{ticket}', [PublicApplicationController::class, 'track']);
-    Route::get('/applications/{ticket}/pdf', [PublicApplicationController::class, 'downloadReceiptPdf']);
-    Route::get('/transparency/metrics', [PublicTransparencyController::class, 'metrics']);
-    Route::get('/transparency/ledger', [PublicTransparencyController::class, 'ledger']);
-    Route::get('/transparency/export', [PublicTransparencyController::class, 'export']);
 });
 
 // Auth Routes (Login Resmi & Demo Switcher)
@@ -55,27 +50,19 @@ Route::prefix('kasun')->middleware(['auth:sanctum', 'role:kasun,admin'])->group(
     Route::get('/reports/export', [KasunController::class, 'export']);
     Route::put('/applications/{id}/schedule', [KasunController::class, 'updateSchedule']);
     Route::post('/applications/{id}/survey', [KasunController::class, 'submitSurvey']);
-    Route::post('/ai-recommendation', [KasunController::class, 'getAiRecommendation']);
 });
 
 // Pemerintah Desa (Kasi Kesra, Sekdes, Kades, Admin) - Dilindungi Sanctum & Peran Desa
 Route::prefix('desa')->middleware(['auth:sanctum', 'role:admin'])->group(function () {
     Route::get('/dashboard', [DesaController::class, 'dashboard']);
-    Route::post('/applications/{id}/validate', [DesaController::class, 'validateAndFund']);
-    Route::post('/applications/{id}/procurement', [DesaController::class, 'updateProcurement']);
-    Route::post('/applications/{id}/handover', [DesaController::class, 'completeHandover']);
-    Route::get('/applications/{id}/bast/pdf', [DesaController::class, 'downloadBastPdf']);
-    Route::get('/reports/spj', [DesaController::class, 'spjReport']);
-    Route::get('/reports/spj/pdf', [DesaController::class, 'downloadSpjPdf']);
-    Route::get('/reports/spj/export', [DesaController::class, 'exportSpj']);
-    Route::get('/reports/spj/excel', [DesaController::class, 'exportSpjExcel']);
-    Route::get('/reports/spj/csv', [DesaController::class, 'exportSpjCsv']);
+    Route::post('/applications/{id}/verify', [DesaController::class, 'verify']);
+    Route::post('/applications/{id}/forward', [DesaController::class, 'forward']);
     Route::get('/reports/beneficiaries/export', [DesaController::class, 'exportBeneficiaries']);
 });
 
-// Modul Pengunggahan Berkas & Media Storage (Upload, Kompresi, dan Privasi Sensor Wajah)
+// Modul dokumen dan penyimpanan berkas privat
 Route::prefix('documents')->group(function () {
-    // Unauthenticated and CPU-heavy (compression + face blur): limit per client IP
+    // Unauthenticated upload endpoint: limit requests per client IP
     Route::post('/upload', [DocumentController::class, 'upload'])->middleware('throttle:30,1');
     Route::get('/', [DocumentController::class, 'index']);
     Route::get('/{id}', [DocumentController::class, 'show']);
@@ -108,7 +95,7 @@ Route::prefix('admin')->middleware(['auth:sanctum', 'role:admin'])->group(functi
     Route::put('/hamlets/{id}', [AdminController::class, 'updateHamlet']);
     Route::delete('/hamlets/{id}', [AdminController::class, 'deleteHamlet']);
 
-    // Pengaturan Sistem & Scoring (Settings)
+    // Pengaturan sistem
     Route::get('/invitation-code', [AdminController::class, 'invitationCode']);
     Route::post('/invitation-code/regenerate', [AdminController::class, 'regenerateInvitationCode']);
     Route::get('/settings', [AdminController::class, 'settings']);

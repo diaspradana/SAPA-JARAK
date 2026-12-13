@@ -251,8 +251,8 @@ class PublicRegistrationTest extends TestCase
 
         $this->getJson('/api/public/hamlets')
             ->assertOk()
-            ->assertJsonPath('data.0.rt_values', ['01', '02'])
-            ->assertJsonPath('data.0.rw_values', ['01', '03']);
+            ->assertJsonPath('data.0.rt_values', ['01', '02', '03', '04', '05'])
+            ->assertJsonPath('data.0.rw_values', ['01', '02', '03', '04', '05', '06', '07', '08', '09', '10']);
     }
 
     public function test_warga_can_update_profile_with_database_backed_hamlet_and_rt_rw(): void
@@ -329,7 +329,7 @@ class PublicRegistrationTest extends TestCase
 
     public function test_admin_desa_registration_requires_the_configured_invitation_code(): void
     {
-        User::factory()->create(['role' => 'admin']);
+        $this->createAdminUser();
         config(['services.admin_registration_code' => 'secure-invitation']);
 
         $response = $this->postJson('/api/auth/register', [
@@ -347,7 +347,7 @@ class PublicRegistrationTest extends TestCase
 
     public function test_admin_desa_registration_is_disabled_without_a_configured_invitation_code(): void
     {
-        User::factory()->create(['role' => 'admin']);
+        $this->createAdminUser();
         config(['services.admin_registration_code' => null]);
 
         $response = $this->postJson('/api/auth/register', [
@@ -365,7 +365,7 @@ class PublicRegistrationTest extends TestCase
 
     public function test_admin_desa_registration_always_creates_an_admin_role(): void
     {
-        User::factory()->create(['role' => 'admin']);
+        $this->createAdminUser();
         config(['services.admin_registration_code' => 'secure-invitation']);
 
         $response = $this->postJson('/api/auth/register', [
@@ -393,7 +393,7 @@ class PublicRegistrationTest extends TestCase
 
     public function test_admin_can_view_and_regenerate_random_invitation_code(): void
     {
-        $admin = User::factory()->create(['role' => 'admin']);
+        $admin = $this->createAdminUser();
         Sanctum::actingAs($admin, ['role:admin']);
 
         $initial = $this->getJson('/api/admin/invitation-code')
@@ -441,5 +441,17 @@ class PublicRegistrationTest extends TestCase
         ]);
 
         return $hamlet;
+    }
+
+    private function createAdminUser(): User
+    {
+        return User::create([
+            'name' => 'Admin Desa',
+            'email' => 'admin-' . uniqid() . '@example.test',
+            'phone' => '0812' . random_int(10000000, 99999999),
+            'password' => bcrypt('password'),
+            'role' => 'admin',
+            'status' => 'active',
+        ]);
     }
 }

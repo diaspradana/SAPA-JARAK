@@ -38,19 +38,4 @@ class Beneficiary extends Model
         return $this->hasMany(Application::class);
     }
 
-    /**
-     * Get masked name for public transparency (e.g. Bpk. S*****)
-     */
-    public function getMaskedNameAttribute(): string
-    {
-        $name = trim($this->name);
-        if (empty($name)) return 'Warga Desa Jarak';
-
-        $words = explode(' ', $name);
-        $first = $words[0];
-        if (count($words) > 1) {
-            return $first . ' ' . substr($words[1], 0, 1) . '*****';
-        }
-        return substr($first, 0, 2) . '*****';
-    }
 }

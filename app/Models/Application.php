@@ -32,13 +32,16 @@ class Application extends Model
         'status_note',
         'latitude',
         'longitude',
-        'priority_score',
-        'urgency_level',
         'submitted_at',
         'verified_at',
+        'survey_scheduled_at',
+    ];
+
+    protected $hidden = [
+        'priority_score',
+        'urgency_level',
         'approved_at',
         'completed_at',
-        'survey_scheduled_at',
     ];
 
     protected $casts = [
@@ -47,10 +50,7 @@ class Application extends Model
         'is_on_behalf' => 'boolean',
         'submitted_at' => 'datetime',
         'verified_at' => 'datetime',
-        'approved_at' => 'datetime',
-        'completed_at' => 'datetime',
         'survey_scheduled_at' => 'datetime',
-        'priority_score' => 'integer',
         'assistance_details' => 'array',
         'latitude' => 'float',
         'longitude' => 'float',
@@ -74,26 +74,6 @@ class Application extends Model
     public function latestVerification(): HasOne
     {
         return $this->hasOne(Verification::class)->latestOfMany();
-    }
-
-    public function assistance(): HasOne
-    {
-        return $this->hasOne(Assistance::class);
-    }
-
-    public function funding(): HasOne
-    {
-        return $this->hasOne(Funding::class);
-    }
-
-    public function procurement(): HasOne
-    {
-        return $this->hasOne(Procurement::class);
-    }
-
-    public function handover(): HasOne
-    {
-        return $this->hasOne(Handover::class);
     }
 
     public function documents(): HasMany

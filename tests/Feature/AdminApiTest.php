@@ -10,7 +10,6 @@ use App\Models\Application;
 use App\Models\Verification;
 use App\Models\Setting;
 use App\Models\AuditLog;
-use App\Services\ScoringService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
 
@@ -101,11 +100,10 @@ class AdminApiTest extends TestCase
             'data' => [
                 'users' => ['total', 'active', 'inactive', 'by_role'],
                 'hamlets' => ['total', 'active'],
-                'applications' => ['total', 'submitted', 'approved', 'completed', 'rejected'],
+                'applications' => ['total', 'submitted', 'surveyed', 'needs_completion', 'verified', 'forwarded', 'rejected'],
                 'audit_logs' => ['total', 'today'],
                 'storage' => ['total_files', 'total_bytes'],
                 'village_profile',
-                'scoring',
             ],
         ]);
     }
@@ -126,7 +124,7 @@ class AdminApiTest extends TestCase
             'beneficiary_id' => $beneficiary->id,
             'hamlet_id' => $this->hamletKalasan->id,
             'assistance_type' => 'DISABILITAS',
-            'status' => 'FORWARDED_TO_VILLAGE',
+            'status' => 'FORWARDED',
             'description' => 'Membutuhkan kursi roda untuk mobilitas sehari-hari.',
             'submitted_at' => now(),
         ]);
@@ -134,11 +132,10 @@ class AdminApiTest extends TestCase
             'application_id' => $application->id,
             'verifier_id' => $this->kasun->id,
             'verification_level' => 'KASUN',
-            'parameters_checklist' => ['input' => ['disabilityLevel' => 'sedang_ketergantungan']],
-            'calculated_score' => 72,
-            'recommendation' => 'LAYAK',
+            'answers' => ['disabilityLevel' => 'sedang_ketergantungan'],
+            'recommendation' => 'LAYAK_DITERUSKAN',
             'notes' => 'Kebutuhan telah diverifikasi di lapangan.',
-            'verified_at' => now(),
+            'surveyed_at' => now(),
         ]);
 
         foreach ([$this->admin, $this->desaAdmin] as $user) {
@@ -147,11 +144,12 @@ class AdminApiTest extends TestCase
             $this->getJson('/api/desa/dashboard')
                 ->assertOk()
                 ->assertJsonPath('data.0.assistance_type', 'DISABILITAS')
-                ->assertJsonPath('data.0.status', 'FORWARDED_TO_VILLAGE')
+                ->assertJsonPath('data.0.status', 'FORWARDED')
                 ->assertJsonPath('data.0.beneficiary.name', 'Ibu Siti Aminah')
                 ->assertJsonPath('data.0.beneficiary.nik', '3506121405850001')
                 ->assertJsonPath('data.0.hamlet.name', 'Dusun Kalasan')
-                ->assertJsonPath('data.0.latest_verification.calculated_score', 72);
+                ->assertJsonPath('data.0.latest_verification.answers.disabilityLevel', 'sedang_ketergantungan')
+                ->assertJsonMissingPath('data.0.latest_verification.calculated_score');
         }
     }
 
@@ -538,12 +536,7 @@ class AdminApiTest extends TestCase
         // Update settings
         $settingsPayload = [
             'village.office_phone' => '(0354) 9999999',
-            'scoring.rtlh_weights' => [
-                'dinding' => 30,
-                'lantai' => 30,
-                'atap' => 20,
-                'mck' => 20,
-            ],
+            'letter.signatory_name' => 'Nama Kepala Desa',
             'notification.whatsapp_enabled' => false,
         ];
 
@@ -553,7 +546,7 @@ class AdminApiTest extends TestCase
         $response->assertStatus(200);
 
         $this->assertEquals('(0354) 9999999', Setting::get('village.office_phone'));
-        $this->assertEquals(30, Setting::get('scoring.rtlh_weights')['dinding']);
+        $this->assertEquals('Nama Kepala Desa', Setting::get('letter.signatory_name'));
         $this->assertFalse(Setting::get('notification.whatsapp_enabled'));
 
         $this->assertDatabaseHas('audit_logs', [
@@ -564,69 +557,6 @@ class AdminApiTest extends TestCase
         $responseSingle = $this->getJson('/api/admin/settings/village.office_phone');
         $responseSingle->assertStatus(200);
         $responseSingle->assertJsonPath('value', '(0354) 9999999');
-    }
-
-    public function test_scoring_service_dynamically_adapts_to_updated_settings(): void
-    {
-        $scoringService = new ScoringService();
-
-        // 1. Default weights (25 each)
-        $defaultScore = $scoringService->calculateRtlhScore([
-            'dinding_rusak' => true, // 25
-            'lantai_tanah' => true,  // 25
-            'atap_bocor' => false,   // 0
-            'tidak_ada_mck' => false // 0
-        ]);
-        $this->assertEquals(50, $defaultScore['total_score']);
-        $this->assertTrue($defaultScore['is_eligible']);
-
-        // 2. Admin adjusts weights: dinding becomes 40, others 20
-        Setting::set('scoring.rtlh_weights', [
-            'dinding' => 40,
-            'lantai' => 20,
-            'atap' => 20,
-            'mck' => 20,
-        ], 'scoring', 'json');
-
-        $updatedScore = $scoringService->calculateRtlhScore([
-            'dinding_rusak' => true, // now 40
-            'lantai_tanah' => true,  // now 20
-            'atap_bocor' => false,   // 0
-            'tidak_ada_mck' => false // 0
-        ]);
-        $this->assertEquals(60, $updatedScore['total_score']);
-        $this->assertEquals('SEDANG', $updatedScore['urgency']);
-    }
-
-    public function test_scoring_service_calculates_kasun_form_selections(): void
-    {
-        $scoringService = new ScoringService();
-
-        $rtlhScore = $scoringService->calculateRtlhScore([
-            'wallCondition' => 'setengah_tembok_rusak',
-            'floorCondition' => 'semen_pecah',
-            'roofCondition' => 'bocor_ringan',
-            'sanitationCondition' => 'mck_tidak_layak',
-        ]);
-        $this->assertEquals(58, $rtlhScore['total_score']);
-        $this->assertEquals([
-            'dinding_bambu_gedek' => 18,
-            'lantai_tanah_rusak' => 18,
-            'atap_rapuh_bocor' => 10,
-            'sanitasi_mck' => 12,
-        ], $rtlhScore['breakdown']);
-
-        $disabilityScore = $scoringService->calculateDisabilityScore([
-            'disabilityLevel' => 'sedang_ketergantungan',
-            'economicCondition' => 'sangat_miskin_desil_2',
-            'healthRecommendation' => 'keterangan_umum',
-        ]);
-        $this->assertEquals(64, $disabilityScore['total_score']);
-        $this->assertEquals([
-            'tingkat_disabilitas' => 30,
-            'kondisi_ekonomi' => 22,
-            'rekomendasi_nakes' => 12,
-        ], $disabilityScore['breakdown']);
     }
 
     public function test_admin_can_view_and_filter_audit_logs(): void
