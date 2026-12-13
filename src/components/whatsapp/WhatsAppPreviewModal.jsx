@@ -22,7 +22,7 @@ export default function WhatsAppPreviewModal() {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs animate-in fade-in-0 duration-200 text-xs">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 animate-in fade-in-0 duration-200 text-xs">
       <div className="relative w-full max-w-sm rounded-2xl overflow-hidden bg-[#0b141a] text-white shadow-2xl border border-neutral-800">
         
         {/* WhatsApp Mobile Mockup Header */}

@@ -20,16 +20,17 @@ import {
 const LOGIN_ROLES = [
   { id: 'warga', label: 'Warga / Pelapor', icon: Users },
   { id: 'kasun', label: 'Kepala Dusun', icon: UserCheck },
-  { id: 'desa', label: 'Petugas Desa', icon: Building2 }
+  { id: 'admin', label: 'Pemerintah Desa', icon: Building2 }
 ];
 
 export default function LoginView() {
-  const { login, setCurrentView, showToast, showAlert, loginRole, openRegisterAccount } = useApp();
+  const { login, setCurrentView, showToast, showAlert, loginRole } = useApp();
   const [selectedRole, setSelectedRole] = useState(loginRole || 'warga');
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [errorText, setErrorText] = useState('');
 
   useEffect(() => {
     if (loginRole) setSelectedRole(loginRole);
@@ -42,15 +43,15 @@ export default function LoginView() {
         <div class="text-left space-y-3 text-sm text-neutral-700 dark:text-neutral-300">
           <div>
             <p class="font-bold text-emerald-700 dark:text-emerald-400">Warga / Publik:</p>
-            <p class="text-xs">Gunakan Nomor WhatsApp, NIK KTP (16 digit), atau email yang terdaftar.</p>
+            <p class="text-xs">Gunakan nomor telepon atau email yang terdaftar.</p>
           </div>
           <div>
             <p class="font-bold text-blue-700 dark:text-blue-400">Kepala Dusun:</p>
-            <p class="text-xs">Gunakan email atau nomor WhatsApp dan kata sandi akun Kasun.</p>
+            <p class="text-xs">Gunakan email atau nomor telepon dan kata sandi akun Kasun.</p>
           </div>
           <div>
             <p class="font-bold text-amber-700 dark:text-amber-400">Petugas Desa:</p>
-            <p class="text-xs">Gunakan email dinas atau nomor WhatsApp dan kata sandi akun terdaftar.</p>
+            <p class="text-xs">Gunakan email atau nomor telepon dan kata sandi akun terdaftar.</p>
           </div>
           <div class="pt-2 border-t border-neutral-200 dark:border-neutral-700 text-xs text-neutral-500">
             Hubungi Balai Desa Jarak untuk bantuan pemulihan akun.
@@ -65,28 +66,31 @@ export default function LoginView() {
   const handleSubmit = async (event) => {
     event.preventDefault();
     if (!identifier.trim() || !password.trim()) {
-      showToast('Harap isi nomor HP / email / NIK dan kata sandi.', 'warning');
+      showToast('Harap isi nomor telepon atau email dan kata sandi.', 'warning');
       return;
     }
 
     setIsLoading(true);
     try {
+      setErrorText('');
       await login(identifier, password);
+    } catch (error) {
+      setErrorText(error.message || 'Tidak dapat masuk. Silakan coba kembali.');
     } finally {
       setIsLoading(false);
     }
   };
 
   const identifierLabel = selectedRole === 'kasun'
-    ? 'Email atau nomor WhatsApp'
+    ? 'Email atau nomor telepon'
     : selectedRole === 'warga'
-      ? 'Nomor WhatsApp, NIK, atau email'
-      : 'Email, nomor HP, atau NIP';
+      ? 'Nomor telepon atau email'
+      : 'Email atau nomor telepon';
   const identifierPlaceholder = selectedRole === 'kasun'
-    ? 'Masukkan email atau nomor WhatsApp'
+    ? 'Masukkan email atau nomor telepon'
     : selectedRole === 'warga'
-      ? 'Masukkan nomor WhatsApp, NIK, atau email'
-      : 'Masukkan email dinas, nomor HP, atau NIP';
+      ? 'Masukkan nomor telepon atau email'
+      : 'Masukkan email atau nomor telepon';
   const activeRole = LOGIN_ROLES.find((role) => role.id === selectedRole) || LOGIN_ROLES[0];
   const ActiveRoleIcon = activeRole.icon;
 
@@ -141,6 +145,8 @@ export default function LoginView() {
                 })}
               </div>
             </div>
+
+            {errorText && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">{errorText}</p>}
 
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="space-y-1.5">
@@ -214,17 +220,17 @@ export default function LoginView() {
               </Button>
             </form>
 
-            {selectedRole === 'desa' && (
+            {selectedRole !== 'warga' && (
               <div className="pt-5 border-t border-border text-center space-y-3">
                 <p className="text-sm text-muted-foreground">Belum memiliki akun petugas?</p>
                 <Button
                   type="button"
                   variant="outline"
-                  onClick={openRegisterAccount}
+                  onClick={() => setCurrentView('register_staff')}
                   className="w-full gap-2 rounded-lg"
                 >
                   <ShieldCheck size={16} />
-                  Daftar sebagai warga atau admin desa
+                  Daftar petugas
                 </Button>
               </div>
             )}

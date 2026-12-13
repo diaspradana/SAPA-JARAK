@@ -1,0 +1,148 @@
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/+$/, '');
+const TOKEN_KEY = 'sapa_jarak_access_token_v1';
+
+let unauthorizedHandler = null;
+
+export class ApiError extends Error {
+  constructor(message, { status = 0, fieldErrors = {}, retryAfter = null } = {}) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.fieldErrors = fieldErrors;
+    this.retryAfter = retryAfter;
+  }
+}
+
+function getStoredToken() {
+  try {
+    return sessionStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function setStoredToken(token) {
+  try {
+    if (token) sessionStorage.setItem(TOKEN_KEY, token);
+    else sessionStorage.removeItem(TOKEN_KEY);
+  } catch {
+    if (token) throw new Error('Penyimpanan sesi browser tidak tersedia.');
+  }
+}
+
+function normalizeFieldErrors(errors) {
+  if (!errors || typeof errors !== 'object') return {};
+  return Object.fromEntries(
+    Object.entries(errors).map(([field, messages]) => [
+      field,
+      Array.isArray(messages) ? messages.map(String) : [String(messages)]
+    ])
+  );
+}
+
+function retryAfterMessage(header) {
+  if (!header) return 'Terlalu banyak percobaan, coba lagi nanti.';
+  const parsedSeconds = Number(header);
+  const seconds = Number.isFinite(parsedSeconds)
+    ? parsedSeconds
+    : Math.ceil((Date.parse(header) - Date.now()) / 1000);
+  if (!Number.isFinite(seconds) || seconds <= 0) {
+    return 'Terlalu banyak percobaan, coba lagi nanti.';
+  }
+  return `Terlalu banyak percobaan, coba lagi nanti (${seconds} detik).`;
+}
+
+async function request(path, options = {}) {
+  const { auth, ...fetchOptions } = options;
+  const token = auth === false ? null : getStoredToken();
+  const headers = {
+    Accept: 'application/json',
+    ...(options.headers || {})
+  };
+  const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
+
+  if (options.body !== undefined && !isFormData) {
+    headers['Content-Type'] = 'application/json';
+  }
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  let response;
+  try {
+    response = await fetch(`${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`, {
+      ...fetchOptions,
+      headers,
+      body: fetchOptions.body === undefined
+      ? undefined
+      : (isFormData ? fetchOptions.body : JSON.stringify(fetchOptions.body))
+    });
+  } catch {
+    throw new ApiError('Server tidak dapat dihubungi. Periksa koneksi lalu coba kembali.');
+  }
+
+  let payload = {};
+  try {
+    payload = await response.json();
+  } catch {
+    if (response.ok) {
+      throw new ApiError('Respons server tidak dapat dibaca.', { status: response.status });
+    }
+  }
+
+  const hadSession = Boolean(token || getStoredToken());
+  if (response.status === 401 && hadSession && unauthorizedHandler) {
+    unauthorizedHandler();
+  }
+
+  if (!response.ok || payload.success === false) {
+    if (response.status === 429) {
+      const retryAfter = response.headers.get('Retry-After');
+      throw new ApiError(retryAfterMessage(retryAfter), {
+        status: response.status,
+        retryAfter
+      });
+    }
+
+    if (response.status === 501 || response.status >= 500) {
+      throw new ApiError('Layanan belum dapat memproses permintaan. Silakan coba kembali nanti.', {
+        status: response.status
+      });
+    }
+
+    const fieldErrors = normalizeFieldErrors(payload.errors);
+    const message = response.status === 403
+      ? 'Anda tidak memiliki izin untuk melakukan tindakan ini.'
+      : response.status === 401
+        ? hadSession
+          ? 'Sesi berakhir, silakan masuk kembali'
+          : 'Identitas atau kata sandi tidak sesuai.'
+        : response.status === 422
+          ? 'Periksa kembali isian Anda.'
+          : (payload.message || 'Permintaan tidak dapat diproses.');
+
+    throw new ApiError(message, { status: response.status, fieldErrors });
+  }
+
+  return payload;
+}
+
+export const apiClient = {
+  getToken: getStoredToken,
+  setToken: setStoredToken,
+  clearToken: () => setStoredToken(null),
+  setUnauthorizedHandler(handler) {
+    unauthorizedHandler = handler;
+  },
+  request,
+  get(path, options = {}) {
+    return request(path, { ...options, method: 'GET' });
+  },
+  post(path, body, options = {}) {
+    return request(path, { ...options, method: 'POST', body });
+  },
+  put(path, body, options = {}) {
+    return request(path, { ...options, method: 'PUT', body });
+  },
+  delete(path, options = {}) {
+    return request(path, { ...options, method: 'DELETE' });
+  }
+};

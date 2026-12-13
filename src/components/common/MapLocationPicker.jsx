@@ -1,12 +1,10 @@
 import React, { useState } from 'react';
-import { MapPin, Navigation, ExternalLink } from 'lucide-react';
-import { DUSUN_LIST } from '../../data/desaConfig';
+import { MapPin, Navigation } from 'lucide-react';
 
 export default function MapLocationPicker({ 
   coordinates = { lat: -7.9045, lng: 112.1894 }, 
   onChange, 
-  readOnly = false,
-  dusunId = "kalasan"
+  readOnly = false
 }) {
   const [currentCoords, setCurrentCoords] = useState(coordinates);
   const [isLocating, setIsLocating] = useState(false);
@@ -35,27 +33,10 @@ export default function MapLocationPicker({
       },
       (error) => {
         setIsLocating(false);
-        const fallback = DUSUN_LIST.find(d => d.id === dusunId) || DUSUN_LIST[0];
-        const newCoords = {
-          lat: fallback.centerCoord[0],
-          lng: fallback.centerCoord[1]
-        };
-        setCurrentCoords(newCoords);
-        setGpsStatus("GPS izin ditolak. Menggunakan koordinat pusat dusun.");
-        if (onChange) onChange(newCoords);
+        setGpsStatus(error.message || "Koordinat GPS tidak dapat diambil.");
       },
       { enableHighAccuracy: true, timeout: 8000 }
     );
-  };
-
-  const handleSelectDusunPreset = (dusun) => {
-    const newCoords = {
-      lat: dusun.centerCoord[0],
-      lng: dusun.centerCoord[1]
-    };
-    setCurrentCoords(newCoords);
-    setGpsStatus(`Koordinat diset ke pusat Dusun ${dusun.name}`);
-    if (onChange) onChange(newCoords);
   };
 
   return (
@@ -93,17 +74,8 @@ export default function MapLocationPicker({
           </span>
         </div>
 
-        {/* Bottom bar */}
         <div className="flex items-center justify-between text-[11px] text-neutral-600 bg-white/90 px-2.5 py-1 rounded border border-neutral-200 z-10">
-          <span>Kediri, Jawa Timur</span>
-          <a
-            href={`https://www.google.com/maps?q=${currentCoords.lat},${currentCoords.lng}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-primary-800 hover:underline font-bold inline-flex items-center gap-1"
-          >
-            Buka di Google Maps <ExternalLink size={10} />
-          </a>
+          <span>Koordinat survei</span>
         </div>
       </div>
 
@@ -123,24 +95,6 @@ export default function MapLocationPicker({
         )}
       </div>
 
-      {/* Quick Hamlet Presets */}
-      {!readOnly && (
-        <div className="p-2.5 border-t border-neutral-200 bg-white flex flex-wrap items-center gap-1.5 text-xs">
-          <span className="text-[11px] font-bold text-neutral-500 uppercase tracking-wide mr-1">
-            Pilih Pusat Dusun:
-          </span>
-          {DUSUN_LIST.map((dusun) => (
-            <button
-              key={dusun.id}
-              type="button"
-              onClick={() => handleSelectDusunPreset(dusun)}
-              className="px-2 py-0.5 rounded border border-neutral-300 hover:bg-neutral-100 text-neutral-800 text-[11px] font-medium transition"
-            >
-              {dusun.name}
-            </button>
-          ))}
-        </div>
-      )}
     </div>
   );
 }

@@ -6,13 +6,12 @@ import { Button } from '../ui/button';
 import { Card, CardHeader, CardTitle, CardDescription, CardFooter } from '../ui/card';
 
 export default function ServiceCards() {
-  const { setCurrentView, currentUser, showToast, openLogin } = useApp();
+  const { setCurrentView, currentUser, showToast } = useApp();
   const { speak } = useVoice();
 
   const handleApply = (type) => {
-    if (!currentUser) {
-      showToast('Silakan masuk sebagai Warga / Pelapor untuk mengajukan bantuan sosial.', 'info');
-      openLogin('warga');
+    if (currentUser && currentUser.role !== 'public') {
+      showToast('Pengajuan warga tidak tersedia untuk peran petugas.', 'info');
       return;
     }
     speak(`Membuka formulir pengajuan bantuan ${type === 'RTLH' ? 'Rehabilitasi Rumah Tidak Layak Huni' : 'Alat Bantu Disabilitas'}`);
@@ -41,22 +40,22 @@ export default function ServiceCards() {
                 <div className="w-11 h-11 rounded-xl bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 flex items-center justify-center">
                   <Home size={23} />
                 </div>
-                <span className="text-xs font-medium text-muted-foreground">Bantuan rumah</span>
+                <span className="text-xs font-medium text-muted-foreground">RTLH</span>
               </div>
 
               <div>
                 <CardTitle className="text-lg font-bold text-foreground">
-                  Perbaikan rumah (RTLH)
+                  Rehabilitasi Rumah Tidak Layak Huni (RTLH)
                 </CardTitle>
                 <CardDescription className="text-sm text-muted-foreground leading-relaxed mt-2">
-                  Untuk rumah dengan kerusakan berat, lantai tanah, atau belum memiliki jamban sehat.
+                  Form pengajuan bantuan rehabilitasi untuk rumah yang membutuhkan perbaikan.
                 </CardDescription>
               </div>
             </CardHeader>
 
             <CardFooter className="p-5 sm:p-6 pt-0 flex flex-col sm:flex-row items-center justify-between gap-3">
               <span className="text-xs text-muted-foreground">
-                Gratis, dengan survei ke rumah
+                Survei oleh Kepala Dusun
               </span>
               <Button
                 type="button"
@@ -75,22 +74,22 @@ export default function ServiceCards() {
                 <div className="w-11 h-11 rounded-xl bg-sky-100 dark:bg-sky-950 text-sky-700 dark:text-sky-300 flex items-center justify-center">
                   <Accessibility size={23} />
                 </div>
-                <span className="text-xs font-medium text-muted-foreground">Bantuan mobilitas</span>
+                <span className="text-xs font-medium text-muted-foreground">DISABILITAS</span>
               </div>
 
               <div>
                 <CardTitle className="text-lg font-bold text-foreground">
-                  Alat bantu disabilitas & lansia
+                  Bantuan Disabilitas
                 </CardTitle>
                 <CardDescription className="text-sm text-muted-foreground leading-relaxed mt-2">
-                  Dukungan alat mobilitas bagi warga disabilitas, lansia, atau warga dengan keterbatasan berjalan.
+                  Pengajuan bantuan bagi warga penyandang disabilitas.
                 </CardDescription>
               </div>
             </CardHeader>
 
             <CardFooter className="p-5 sm:p-6 pt-0 flex flex-col sm:flex-row items-center justify-between gap-3">
               <span className="text-xs text-muted-foreground">
-                Bisa diajukan keluarga atau tetangga
+                Dapat diajukan untuk warga
               </span>
               <Button
                 type="button"

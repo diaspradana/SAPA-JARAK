@@ -1,21 +1,12 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
+import { ArrowLeft, Users } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import useHamletOptions from '../../hooks/useHamletOptions';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Label } from '../../components/ui/label';
-import HamletAddressFields from '../../components/common/HamletAddressFields';
-import useHamletOptions from '../../hooks/useHamletOptions';
-import {
-  ArrowLeft,
-  Eye,
-  EyeOff,
-  Lock,
-  ShieldCheck,
-  UserRound,
-  Users,
-} from 'lucide-react';
 
-const initialForm = {
+const INITIAL_FORM = {
   name: '',
   phone: '',
   email: '',
@@ -25,300 +16,147 @@ const initialForm = {
   rt: '',
   rw: '',
   address: '',
-  authCode: '',
   password: '',
-  confirmPassword: '',
+  confirmPassword: ''
 };
 
 export default function RegisterView() {
-  const { register, fetchAdminRegistrationStatus, setCurrentView, openLogin } = useApp();
+  const { registerWarga, setCurrentView, openLogin } = useApp();
   const { hamlets, loading: hamletsLoading, error: hamletsError } = useHamletOptions();
-  const [accountType, setAccountType] = useState('warga');
-  const [formData, setFormData] = useState(initialForm);
-  const [showPassword, setShowPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
-  const [isLoading, setIsLoading] = useState(false);
+  const [form, setForm] = useState(INITIAL_FORM);
   const [errorText, setErrorText] = useState('');
-  const [requiresInvitationCode, setRequiresInvitationCode] = useState(true);
-  const [checkingAdminStatus, setCheckingAdminStatus] = useState(true);
-  const isAdmin = accountType === 'admin_desa';
+  const [fieldErrors, setFieldErrors] = useState({});
+  const [isLoading, setIsLoading] = useState(false);
 
-  useEffect(() => {
-    let active = true;
-    fetchAdminRegistrationStatus()
-      .then((data) => {
-        if (!active) return;
-        setRequiresInvitationCode(Boolean(data?.requires_invitation_code));
-      })
-      .catch(() => {
-        if (!active) return;
-        setRequiresInvitationCode(true);
-      })
-      .finally(() => {
-        if (active) setCheckingAdminStatus(false);
-      });
-
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  const updateField = (field) => (event) => {
-    setFormData((previous) => ({ ...previous, [field]: event.target.value }));
+  const update = (field) => (event) => {
+    setForm((previous) => ({ ...previous, [field]: event.target.value }));
   };
+  const selectedHamlet = hamlets.find((hamlet) => String(hamlet.id) === form.hamletId);
 
-  const handleSubmit = async (event) => {
+  const submit = async (event) => {
     event.preventDefault();
     setErrorText('');
-
-    if (formData.password.length < 6) {
-      setErrorText('Kata sandi minimal 6 karakter.');
+    setFieldErrors({});
+    if (form.password.length < 8) {
+      setErrorText('Kata sandi minimal 8 karakter.');
       return;
     }
-    if (formData.password !== formData.confirmPassword) {
+    if (form.password !== form.confirmPassword) {
       setErrorText('Konfirmasi kata sandi tidak cocok.');
       return;
     }
 
     setIsLoading(true);
     try {
-      const result = await register({
-        ...formData,
-        accountType,
-        positionLabel: isAdmin ? 'Admin Desa' : undefined,
-      });
-      if (!result.success) setErrorText(result.message || 'Pendaftaran belum berhasil.');
+      await registerWarga(form);
     } catch (error) {
-      setErrorText(error.message || 'Terjadi kendala pada sistem. Silakan coba kembali.');
+      setErrorText(error.message || 'Pendaftaran belum berhasil.');
+      setFieldErrors(error.fieldErrors || {});
     } finally {
       setIsLoading(false);
     }
   };
 
+  const errorFor = (field) => fieldErrors[field]?.join(' ');
+
   return (
-    <main className="min-h-[calc(100vh-4rem)] flex flex-col justify-center py-10 px-4 sm:px-6 bg-gradient-to-b from-emerald-50/50 via-background to-background dark:from-neutral-950 dark:to-neutral-950">
-      <div className="max-w-xl mx-auto w-full">
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => setCurrentView('home')}
-          className="mb-5 text-sm font-semibold text-muted-foreground hover:text-foreground gap-2"
-        >
-          <ArrowLeft size={16} /> Kembali ke Beranda
-        </Button>
+    <main className="mx-auto min-h-[70vh] max-w-2xl px-4 py-10 sm:px-6">
+      <Button variant="ghost" size="sm" onClick={() => setCurrentView('home')} className="mb-5 gap-2">
+        <ArrowLeft size={16} /> Kembali ke beranda
+      </Button>
+      <section className="rounded-2xl border border-border bg-card p-6 shadow-sm sm:p-8">
+        <div className="mb-6 text-center">
+          <Users size={28} className="mx-auto mb-2 text-emerald-700" />
+          <h1 className="text-2xl font-bold text-foreground">Daftar akun warga</h1>
+          <p className="mt-2 text-sm text-muted-foreground">Lengkapi data untuk membuat akun warga Desa Jarak.</p>
+        </div>
 
-        <section className="bg-card text-card-foreground rounded-3xl border border-border shadow-xl overflow-hidden">
-          <header className="p-6 sm:p-8 border-b border-border text-center">
-            <div className="w-14 h-14 mx-auto mb-4 rounded-2xl bg-emerald-700 text-white flex items-center justify-center">
-              {isAdmin ? <ShieldCheck size={27} /> : <Users size={27} />}
-            </div>
-            <h1 className="text-2xl font-extrabold text-foreground">Daftar Akun SAPA-JARAK</h1>
-            <p className="mt-2 text-sm text-muted-foreground">
-              Registrasi mandiri tersedia untuk warga dan Admin Desa.
-            </p>
-          </header>
+        {(errorText || hamletsError) && (
+          <p role="alert" className="mb-4 rounded-lg border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800">
+            {errorText || hamletsError}
+          </p>
+        )}
 
-          <div className="p-6 sm:p-8 space-y-6">
-            <div>
-              <Label className="text-sm font-semibold">Daftar sebagai</Label>
-              <div className="grid grid-cols-2 gap-3 mt-2">
-                <button
-                  type="button"
-                  aria-pressed={!isAdmin}
-                  onClick={() => { setAccountType('warga'); setErrorText(''); }}
-                  className={`p-4 rounded-xl border text-left transition-colors ${
-                    !isAdmin
-                      ? 'border-emerald-700 bg-emerald-50 text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200'
-                      : 'border-border hover:bg-muted/50'
-                  }`}
-                >
-                  <Users size={19} className="mb-2" />
-                  <span className="block text-sm font-bold">Warga</span>
-                  <span className="block mt-1 text-xs text-muted-foreground">Akun pemohon bantuan</span>
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={isAdmin}
-                  onClick={() => { setAccountType('admin_desa'); setErrorText(''); }}
-                  className={`p-4 rounded-xl border text-left transition-colors ${
-                    isAdmin
-                      ? 'border-emerald-700 bg-emerald-50 text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200'
-                      : 'border-border hover:bg-muted/50'
-                  }`}
-                >
-                  <ShieldCheck size={19} className="mb-2" />
-                  <span className="block text-sm font-bold">Admin Desa</span>
-                  <span className="block mt-1 text-xs text-muted-foreground">
-                    {checkingAdminStatus
-                      ? 'Memeriksa status admin...'
-                      : requiresInvitationCode
-                        ? 'Memerlukan kode undangan resmi'
-                        : 'Admin pertama tanpa kode undangan'}
-                  </span>
-                </button>
-              </div>
-            </div>
-
-            {errorText && (
-              <div role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-sm">
-                {errorText}
-              </div>
-            )}
-
-            <form onSubmit={handleSubmit} className="space-y-4">
-              <div>
-                <Label htmlFor="register-name">Nama lengkap *</Label>
-                <Input
-                  id="register-name"
-                  value={formData.name}
-                  onChange={updateField('name')}
-                  autoComplete="name"
-                  required
-                  maxLength={150}
-                  className="mt-1.5 h-11 rounded-xl"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <Label htmlFor="register-phone">Nomor WhatsApp *</Label>
-                  <Input
-                    id="register-phone"
-                    type="tel"
-                    value={formData.phone}
-                    onChange={updateField('phone')}
-                    autoComplete="tel"
-                    required
-                    maxLength={30}
-                    placeholder="08xxxxxxxxxx"
-                    className="mt-1.5 h-11 rounded-xl"
-                  />
-                </div>
-                <div>
-                  <Label htmlFor="register-email">Email {isAdmin ? '*' : '(opsional)'}</Label>
-                  <Input
-                    id="register-email"
-                    type="email"
-                    value={formData.email}
-                    onChange={updateField('email')}
-                    autoComplete="email"
-                    required={isAdmin}
-                    maxLength={255}
-                    className="mt-1.5 h-11 rounded-xl"
-                  />
-                </div>
-              </div>
-
-              {isAdmin ? (
-                <>
-                  {requiresInvitationCode ? (
-                    <div>
-                      <Label htmlFor="register-auth-code">Kode undangan administrator *</Label>
-                      <Input
-                        id="register-auth-code"
-                        value={formData.authCode}
-                        onChange={updateField('authCode')}
-                        autoComplete="one-time-code"
-                        required
-                        className="mt-1.5 h-11 rounded-xl"
-                      />
-                      <p className="mt-1 text-xs text-muted-foreground">
-                        Minta kode kepada pengelola sistem atau Admin Desa melalui menu Kode Administrator.
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="rounded-xl border border-emerald-200 bg-emerald-50/80 dark:border-emerald-900 dark:bg-emerald-950/30 p-3.5 text-xs text-emerald-900 dark:text-emerald-200">
-                      Belum ada Admin Desa yang terdaftar di sistem. Pendaftaran Admin Desa pertama tidak memerlukan kode undangan. Setelah akun ini terdaftar, pendaftaran Admin Desa berikutnya wajib menggunakan kode undangan.
-                    </div>
-                  )}
-                </>
-              ) : (
-                <>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <Label htmlFor="register-nik">NIK *</Label>
-                      <Input id="register-nik" value={formData.nik} onChange={updateField('nik')} inputMode="numeric" minLength={16} maxLength={16} required className="mt-1.5 h-11 rounded-xl" />
-                    </div>
-                    <div>
-                      <Label htmlFor="register-kk">Nomor KK *</Label>
-                      <Input id="register-kk" value={formData.kkNumber} onChange={updateField('kkNumber')} inputMode="numeric" minLength={16} maxLength={16} required className="mt-1.5 h-11 rounded-xl" />
-                    </div>
-                  </div>
-                  <HamletAddressFields
-                    idPrefix="register"
-                    hamlets={hamlets}
-                    loading={hamletsLoading}
-                    error={hamletsError}
-                    hamletId={formData.hamletId}
-                    rt={formData.rt}
-                    rw={formData.rw}
-                    address={formData.address}
-                    onHamletChange={(hamletId) => setFormData((previous) => ({
-                      ...previous,
-                      hamletId,
-                      rt: '',
-                      rw: ''
-                    }))}
-                    onRtChange={(rt) => setFormData((previous) => ({ ...previous, rt }))}
-                    onRwChange={(rw) => setFormData((previous) => ({ ...previous, rw }))}
-                    onAddressChange={(address) => setFormData((previous) => ({ ...previous, address }))}
-                  />
-                </>
-              )}
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <Label htmlFor="register-password">Kata sandi *</Label>
-                  <div className="relative mt-1.5">
-                    <Input
-                      id="register-password"
-                      type={showPassword ? 'text' : 'password'}
-                      value={formData.password}
-                      onChange={updateField('password')}
-                      autoComplete="new-password"
-                      minLength={6}
-                      required
-                      className="h-11 pr-10 rounded-xl"
-                    />
-                    <button type="button" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'} className="absolute inset-y-0 right-0 px-3 text-muted-foreground">
-                      {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                    </button>
-                  </div>
-                </div>
-                <div>
-                  <Label htmlFor="register-confirm-password">Ulangi kata sandi *</Label>
-                  <div className="relative mt-1.5">
-                    <Input
-                      id="register-confirm-password"
-                      type={showConfirmPassword ? 'text' : 'password'}
-                      value={formData.confirmPassword}
-                      onChange={updateField('confirmPassword')}
-                      autoComplete="new-password"
-                      minLength={6}
-                      required
-                      className="h-11 pr-10 rounded-xl"
-                    />
-                    <button type="button" onClick={() => setShowConfirmPassword(!showConfirmPassword)} aria-label={showConfirmPassword ? 'Sembunyikan konfirmasi kata sandi' : 'Tampilkan konfirmasi kata sandi'} className="absolute inset-y-0 right-0 px-3 text-muted-foreground">
-                      {showConfirmPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                    </button>
-                  </div>
-                </div>
-              </div>
-
-              <Button type="submit" disabled={isLoading} className="w-full h-11 gap-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-semibold">
-                {isLoading ? 'Mendaftarkan akun...' : <><UserRound size={17} /> Daftar sebagai {isAdmin ? 'Admin Desa' : 'Warga'}</>}
-              </Button>
-            </form>
-
-            <div className="pt-5 border-t border-border text-center space-y-3">
-              <p className="text-sm text-muted-foreground">Sudah memiliki akun?</p>
-              <Button type="button" variant="outline" onClick={() => openLogin(isAdmin ? 'desa' : 'warga')} className="w-full rounded-lg">
-                <Lock size={16} className="mr-2" /> Masuk
-              </Button>
-            </div>
+        <form onSubmit={submit} className="grid gap-4 sm:grid-cols-2">
+          <div className="sm:col-span-2">
+            <Label htmlFor="register-name">Nama lengkap</Label>
+            <Input id="register-name" value={form.name} onChange={update('name')} autoComplete="name" required maxLength={255} />
+            {errorFor('name') && <p className="mt-1 text-xs text-rose-700">{errorFor('name')}</p>}
           </div>
-        </section>
-      </div>
+          <div>
+            <Label htmlFor="register-phone">Nomor telepon</Label>
+            <Input id="register-phone" value={form.phone} onChange={update('phone')} autoComplete="tel" required />
+            {errorFor('phone') && <p className="mt-1 text-xs text-rose-700">{errorFor('phone')}</p>}
+          </div>
+          <div>
+            <Label htmlFor="register-email">Email (opsional)</Label>
+            <Input id="register-email" type="email" value={form.email} onChange={update('email')} autoComplete="email" />
+            {errorFor('email') && <p className="mt-1 text-xs text-rose-700">{errorFor('email')}</p>}
+          </div>
+          <div>
+            <Label htmlFor="register-nik">NIK</Label>
+            <Input id="register-nik" value={form.nik} onChange={update('nik')} inputMode="numeric" maxLength={16} required />
+            {errorFor('nik') && <p className="mt-1 text-xs text-rose-700">{errorFor('nik')}</p>}
+          </div>
+          <div>
+            <Label htmlFor="register-kk">Nomor KK</Label>
+            <Input id="register-kk" value={form.kkNumber} onChange={update('kkNumber')} inputMode="numeric" maxLength={16} required />
+            {errorFor('kk_number') && <p className="mt-1 text-xs text-rose-700">{errorFor('kk_number')}</p>}
+          </div>
+          <div className="sm:col-span-2">
+            <Label htmlFor="register-hamlet">Dusun</Label>
+            <select
+              id="register-hamlet"
+              value={form.hamletId}
+              onChange={(event) => setForm((previous) => ({ ...previous, hamletId: event.target.value, rt: '', rw: '' }))}
+              required
+              disabled={hamletsLoading}
+              className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+            >
+              <option value="">Pilih dusun</option>
+              {hamlets.map((hamlet) => <option key={hamlet.id} value={hamlet.id}>{hamlet.name}</option>)}
+            </select>
+            {errorFor('hamlet_id') && <p className="mt-1 text-xs text-rose-700">{errorFor('hamlet_id')}</p>}
+          </div>
+          <div>
+            <Label htmlFor="register-rt">RT</Label>
+            <select id="register-rt" value={form.rt} onChange={update('rt')} required disabled={!selectedHamlet} className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm">
+              <option value="">Pilih RT</option>
+              {(selectedHamlet?.rt_values || []).map((value) => <option key={value} value={value}>{value}</option>)}
+            </select>
+            {errorFor('rt') && <p className="mt-1 text-xs text-rose-700">{errorFor('rt')}</p>}
+          </div>
+          <div>
+            <Label htmlFor="register-rw">RW</Label>
+            <select id="register-rw" value={form.rw} onChange={update('rw')} required disabled={!selectedHamlet} className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm">
+              <option value="">Pilih RW</option>
+              {(selectedHamlet?.rw_values || []).map((value) => <option key={value} value={value}>{value}</option>)}
+            </select>
+            {errorFor('rw') && <p className="mt-1 text-xs text-rose-700">{errorFor('rw')}</p>}
+          </div>
+          <div className="sm:col-span-2">
+            <Label htmlFor="register-address">Alamat</Label>
+            <Input id="register-address" value={form.address} onChange={update('address')} autoComplete="street-address" required maxLength={255} />
+            {errorFor('address') && <p className="mt-1 text-xs text-rose-700">{errorFor('address')}</p>}
+          </div>
+          <div>
+            <Label htmlFor="register-password">Kata sandi</Label>
+            <Input id="register-password" type="password" value={form.password} onChange={update('password')} autoComplete="new-password" minLength={8} required />
+            {errorFor('password') && <p className="mt-1 text-xs text-rose-700">{errorFor('password')}</p>}
+          </div>
+          <div>
+            <Label htmlFor="register-confirm">Konfirmasi kata sandi</Label>
+            <Input id="register-confirm" type="password" value={form.confirmPassword} onChange={update('confirmPassword')} autoComplete="new-password" required />
+          </div>
+          <Button type="submit" disabled={isLoading || hamletsLoading} className="sm:col-span-2">
+            {isLoading ? 'Mendaftarkan...' : 'Daftar sebagai warga'}
+          </Button>
+        </form>
+
+        <p className="mt-5 text-center text-sm text-muted-foreground">
+          Sudah memiliki akun? <button type="button" className="font-semibold text-emerald-700" onClick={() => openLogin('warga')}>Masuk</button>
+        </p>
+      </section>
     </main>
   );
 }
