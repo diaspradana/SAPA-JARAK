@@ -12,9 +12,11 @@ use App\Models\Application;
 use App\Models\Document;
 use App\Services\AdminInvitationCodeService;
 use App\Services\HamletLocationService;
+use App\Support\LetterNumberFormat;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Carbon\Carbon;
 
 class AdminController extends Controller
@@ -813,6 +815,13 @@ class AdminController extends Controller
             ], 422);
         }
 
+        if (array_key_exists('letter.number_format', $payload)) {
+            $this->validateLetterNumberFormat(
+                $payload['letter.number_format'],
+                'settings.letter.number_format'
+            );
+        }
+
         $oldValues = [];
         $newValues = [];
 
@@ -883,6 +892,10 @@ class AdminController extends Controller
             'value' => 'required',
         ]);
 
+        if ($key === 'letter.number_format') {
+            $this->validateLetterNumberFormat($validated['value'], 'value');
+        }
+
         $oldValue = Setting::get($key);
         $setting = Setting::set($key, $validated['value']);
 
@@ -904,6 +917,14 @@ class AdminController extends Controller
             'key' => $key,
             'value' => Setting::get($key),
         ]);
+    }
+
+    private function validateLetterNumberFormat(mixed $value, string $field): void
+    {
+        $error = LetterNumberFormat::error($value);
+        if ($error !== null) {
+            throw ValidationException::withMessages([$field => $error]);
+        }
     }
 
     // -------------------------------------------------------------------------

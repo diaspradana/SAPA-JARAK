@@ -142,11 +142,13 @@ class DesaApplicationDetailResource extends JsonResource
                 ->sortByDesc('sent_at')
                 ->values()
                 ->map(fn ($forwarding) => [
+                    'id' => $forwarding->id,
                     'forwarded_to_name' => $forwarding->forwarded_to_name,
                     'letter_number' => $forwarding->letter_number,
                     'sent_via' => $forwarding->sent_via?->value,
                     'sent_at' => $forwarding->sent_at?->toISOString(),
                     'sender_name' => $forwarding->sender?->name,
+                    'email_status' => $forwarding->email_status,
                     'dinas_status' => $forwarding->dinas_status?->value,
                     'dinas_status_note' => $forwarding->dinas_status_note,
                 ]),

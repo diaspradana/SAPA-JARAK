@@ -73,8 +73,11 @@ Route::prefix('kasun')->middleware(['auth:sanctum', 'role:kasun'])->group(functi
 Route::prefix('desa')->middleware(['auth:sanctum', 'role:admin'])->group(function () {
     Route::get('/dashboard', [DesaController::class, 'dashboard']);
     Route::get('/applications/{id}', [DesaController::class, 'showApplication']);
+    Route::get('/applications/{id}/package.pdf', [DesaController::class, 'packagePdf']);
     Route::post('/applications/{id}/verify', [DesaController::class, 'verify']);
     Route::post('/applications/{id}/forward', [DesaController::class, 'forward']);
+    Route::post('/applications/{id}/forwardings/{forwarding}/resend-email', [DesaController::class, 'resendForwardingEmail']);
+    Route::post('/applications/{id}/dinas-status', [DesaController::class, 'updateDinasStatus']);
     Route::get('/reports/beneficiaries/export', [DesaController::class, 'exportBeneficiaries']);
     Route::get('/reports/recap', [DesaController::class, 'recap']);
     Route::get('/documents/{id}', [DocumentController::class, 'downloadForDesa']);

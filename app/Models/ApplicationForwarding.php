@@ -19,6 +19,10 @@ class ApplicationForwarding extends Model
         'forwarded_to_name',
         'letter_number',
         'sent_via',
+        'email_status',
+        'email_error',
+        'sent_to_email',
+        'email_attempts',
         'sent_at',
         'sent_by',
         'package_pdf_path',
@@ -30,6 +34,7 @@ class ApplicationForwarding extends Model
         'sent_via' => SafeEnumCast::class . ':' . SentVia::class,
         'sent_at' => 'datetime',
         'dinas_status' => SafeEnumCast::class . ':' . DinasStatus::class,
+        'email_attempts' => 'integer',
     ];
 
     public function application(): BelongsTo

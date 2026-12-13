@@ -246,13 +246,14 @@ class DesaWorkflowApiTest extends TestCase
         $this->assertStringNotContainsString($this->beneficiary->nik, $csv);
     }
 
-    public function test_forward_application_route_remains_a_step_nine_stub(): void
+    public function test_forward_application_route_is_not_a_stub(): void
     {
         Sanctum::actingAs($this->admin);
 
-        $this->postJson('/api/desa/applications/1/forward')
-            ->assertStatus(501)
-            ->assertJsonPath('success', false);
+        $this->postJson('/api/desa/applications/999999/forward', [
+            'forwarded_to_name' => 'Dinas Uji',
+            'send_email' => false,
+        ])->assertNotFound();
     }
 
     public function test_forward_target_crud_and_used_target_deactivation(): void

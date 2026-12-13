@@ -22,7 +22,7 @@ class ForwardTargetRequest extends FormRequest
                 $creating ? 'required' : 'sometimes',
                 Rule::in(['RTLH', 'DISABILITAS', 'BOTH']),
             ],
-            'email' => ['sometimes', 'nullable', 'email', 'max:255'],
+            'email' => ['sometimes', 'nullable', 'email', 'max:191'],
             'phone' => ['sometimes', 'nullable', 'string', 'max:30'],
             'address' => ['sometimes', 'nullable', 'string', 'max:500'],
             'is_active' => ['sometimes', 'boolean'],

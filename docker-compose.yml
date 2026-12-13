@@ -38,6 +38,16 @@ services:
       SESSION_DRIVER: "file"
       CACHE_STORE: "file"
       QUEUE_CONNECTION: "sync"
+
+      # Email transport. Forwarding jobs run synchronously; no worker service is configured.
+      MAIL_MAILER: "${MAIL_MAILER:-smtp}"
+      MAIL_HOST: "${MAIL_HOST:-127.0.0.1}"
+      MAIL_PORT: "${MAIL_PORT:-587}"
+      MAIL_USERNAME: "${MAIL_USERNAME:-}"
+      MAIL_PASSWORD: "${MAIL_PASSWORD:-}"
+      MAIL_SCHEME: "${MAIL_SCHEME:-tls}"
+      MAIL_FROM_ADDRESS: "${MAIL_FROM_ADDRESS:-no-reply@example.com}"
+      MAIL_FROM_NAME: "${MAIL_FROM_NAME:-SAPA-JARAK}"
       
       # WhatsApp Gateway (Fonnte by default)
       WHATSAPP_GATEWAY_URL: "${WHATSAPP_GATEWAY_URL:-https://api.fonnte.com/send}"
