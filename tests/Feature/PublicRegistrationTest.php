@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Models\Application;
 use App\Models\Beneficiary;
 use App\Models\Hamlet;
 use App\Models\User;
@@ -100,142 +99,13 @@ class PublicRegistrationTest extends TestCase
         $this->assertDatabaseMissing('users', ['phone' => '081234567896']);
     }
 
-    public function test_application_submission_rejects_rt_rw_not_recorded_for_selected_hamlet(): void
+    public function test_application_submission_is_stubbed_until_multipart_documents_are_implemented(): void
     {
-        $hamlet = $this->createExistingLocation();
-
-        $this->postJson('/api/public/applications', [
-            'beneficiary_name' => 'Penerima Bantuan',
-            'hamlet_id' => $hamlet->id,
-            'rt' => '99',
-            'rw' => '01',
-            'address' => 'Alamat rumah',
-            'assistance_type' => 'RTLH',
-            'reporter_phone' => '081234567898',
-            'otp' => '123456',
-        ])->assertUnprocessable()
-            ->assertJsonValidationErrors(['rt']);
+        $this->postJson('/api/public/applications', [])
+            ->assertStatus(501)
+            ->assertJsonPath('message', 'Pengajuan dengan lampiran multipart sedang direfaktor (Langkah 6).');
 
         $this->assertDatabaseCount('applications', 0);
-    }
-
-    public function test_disability_application_requires_disability_specific_details_and_saves_them(): void
-    {
-        $hamlet = $this->createExistingLocation();
-        $payload = [
-            'beneficiary_name' => 'Penerima Disabilitas',
-            'hamlet_id' => $hamlet->id,
-            'rt' => '01',
-            'rw' => '01',
-            'address' => 'Alamat rumah',
-            'assistance_type' => 'DISABILITAS',
-            'reporter_phone' => '081234567898',
-            'description' => 'Membutuhkan bantuan untuk aktivitas setiap hari.',
-            'assistance_details' => [
-                'disability_type' => 'fisik',
-                'requested_device' => 'kursi_roda_standar',
-                'functional_impact' => 'Penerima sulit berjalan dan berpindah tempat.',
-            ],
-            'otp' => '123456',
-        ];
-
-        $this->postJson('/api/public/applications', $payload)
-            ->assertCreated();
-
-        $this->assertDatabaseHas('applications', [
-            'assistance_type' => 'DISABILITAS',
-            'assistance_details->requested_device' => 'kursi_roda_standar',
-        ]);
-    }
-
-    public function test_disability_application_requires_its_own_form_fields(): void
-    {
-        $hamlet = $this->createExistingLocation();
-
-        $this->postJson('/api/public/applications', [
-            'beneficiary_name' => 'Penerima Disabilitas',
-            'hamlet_id' => $hamlet->id,
-            'rt' => '01',
-            'rw' => '01',
-            'address' => 'Alamat rumah',
-            'assistance_type' => 'DISABILITAS',
-            'reporter_phone' => '081234567898',
-            'description' => 'Kondisi penerima membutuhkan dukungan.',
-            'assistance_details' => ['damaged_components' => ['atap']],
-            'otp' => '123456',
-        ])->assertUnprocessable()
-            ->assertJsonValidationErrors([
-                'assistance_details.disability_type',
-                'assistance_details.requested_device',
-                'assistance_details.functional_impact',
-            ]);
-
-        $this->assertDatabaseCount('applications', 0);
-    }
-
-    public function test_rtlh_application_requires_and_saves_house_damage_details(): void
-    {
-        $hamlet = $this->createExistingLocation();
-
-        $this->postJson('/api/public/applications', [
-            'beneficiary_name' => 'Penerima RTLH',
-            'hamlet_id' => $hamlet->id,
-            'rt' => '01',
-            'rw' => '01',
-            'address' => 'Alamat rumah',
-            'assistance_type' => 'RTLH',
-            'reporter_phone' => '081234567898',
-            'description' => 'Atap rumah bocor dan dinding sudah lapuk.',
-            'assistance_details' => [
-                'damaged_components' => ['atap', 'dinding'],
-                'damage_location' => 'Atap dapur',
-            ],
-            'otp' => '123456',
-        ])->assertCreated();
-
-        $this->assertDatabaseHas('applications', [
-            'assistance_type' => 'RTLH',
-            'assistance_details->damaged_components' => json_encode(['atap', 'dinding']),
-        ]);
-    }
-
-    public function test_application_submission_skips_ticket_numbers_used_by_soft_deleted_applications(): void
-    {
-        $hamlet = $this->createExistingLocation();
-
-        foreach (range(1, 4) as $sequence) {
-            $beneficiary = Beneficiary::create([
-                'name' => "Warga {$sequence}",
-                'hamlet_id' => $hamlet->id,
-                'address' => 'Alamat rumah',
-            ]);
-            $application = Application::create([
-                'ticket_number' => sprintf('#JRK-JL-%s-%03d', now()->format('Y'), $sequence),
-                'beneficiary_id' => $beneficiary->id,
-                'hamlet_id' => $hamlet->id,
-                'assistance_type' => 'RTLH',
-                'status' => 'SUBMITTED',
-                'submitted_at' => now(),
-            ]);
-
-            if ($sequence === 4) {
-                $application->delete();
-            }
-        }
-
-        $this->postJson('/api/public/applications', [
-            'beneficiary_name' => 'Penerima Bantuan',
-            'hamlet_id' => $hamlet->id,
-            'rt' => '01',
-            'rw' => '01',
-            'address' => 'Alamat rumah',
-            'assistance_type' => 'RTLH',
-            'reporter_phone' => '081234567898',
-            'description' => 'Atap rumah bocor dan dinding sudah lapuk.',
-            'assistance_details' => ['damaged_components' => ['atap']],
-            'otp' => '123456',
-        ])->assertCreated()
-            ->assertJsonPath('data.ticket_number', '#JRK-JL-' . now()->format('Y') . '-005');
     }
 
     public function test_public_hamlet_options_use_rt_rw_values_recorded_in_database(): void

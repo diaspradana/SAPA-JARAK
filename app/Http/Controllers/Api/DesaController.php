@@ -16,7 +16,6 @@ class DesaController extends Controller
             'beneficiary',
             'hamlet',
             'latestVerification.verifier',
-            'documents' => fn ($query) => $query->where('visibility', 'PUBLIC_MASKED'),
             'auditLogs' => fn ($query) => $query->latest(),
         ])->latest()->get();
 

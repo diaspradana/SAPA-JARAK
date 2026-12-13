@@ -26,7 +26,6 @@ class KasunController extends Controller
             'beneficiary',
             'hamlet',
             'latestVerification.verifier',
-            'documents' => fn ($documents) => $documents->where('visibility', 'PUBLIC_MASKED'),
             'auditLogs' => fn ($logs) => $logs->latest(),
         ])->where('hamlet_id', $user->hamlet_id);
 

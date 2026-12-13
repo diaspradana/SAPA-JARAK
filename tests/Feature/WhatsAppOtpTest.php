@@ -2,8 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Models\Beneficiary;
-use App\Models\Hamlet;
 use App\Models\Notification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as ClientRequest;
@@ -104,42 +102,11 @@ class WhatsAppOtpTest extends TestCase
         Http::assertNothingSent();
     }
 
-    public function test_failed_otp_notification_cannot_authorize_an_application(): void
+    public function test_public_application_submission_is_stubbed_until_step_six(): void
     {
-        $hamlet = Hamlet::create([
-            'name' => 'Dusun Jarak Lor',
-            'code' => 'JL',
-            'status' => 'active',
-        ]);
-        Beneficiary::create([
-            'name' => 'Warga Lama',
-            'hamlet_id' => $hamlet->id,
-            'rt' => '01',
-            'rw' => '01',
-            'address' => 'Jalan Desa',
-        ]);
-        Notification::create([
-            'recipient_phone' => '081234567890',
-            'event_type' => 'OTP_VERIFICATION',
-            'message' => 'OTP test',
-            'status' => 'FAILED',
-            'otp_code' => '654321',
-            'otp_expires_at' => now()->addMinutes(10),
-        ]);
-
-        $this->postJson('/api/public/applications', [
-            'beneficiary_name' => 'Penerima Bantuan',
-            'hamlet_id' => $hamlet->id,
-            'rt' => '01',
-            'rw' => '01',
-            'address' => 'Alamat rumah',
-            'assistance_type' => 'RTLH',
-            'reporter_phone' => '081234567890',
-            'description' => 'Atap rumah bocor dan dinding sudah lapuk.',
-            'assistance_details' => ['damaged_components' => ['atap']],
-            'otp' => '654321',
-        ])->assertUnprocessable()
-            ->assertJsonPath('message', 'Kode OTP tidak valid atau telah kedaluwarsa.');
+        $this->postJson('/api/public/applications', [])
+            ->assertStatus(501)
+            ->assertJsonPath('message', 'Pengajuan dengan lampiran multipart sedang direfaktor (Langkah 6).');
 
         $this->assertDatabaseCount('applications', 0);
     }

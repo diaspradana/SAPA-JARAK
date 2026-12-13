@@ -12,6 +12,13 @@ return [
             'throw' => false,
         ],
 
+        'private_documents' => [
+            'driver' => 'local',
+            'root' => storage_path('app'),
+            'visibility' => 'private',
+            'throw' => true,
+        ],
+
         'public' => [
             'driver' => 'local',
             'root' => storage_path('app/public'),

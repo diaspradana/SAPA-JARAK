@@ -4,7 +4,6 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
-use App\Services\ApplicationService;
 use App\Services\HamletLocationService;
 use App\Services\WhatsAppNotificationService;
 use App\Models\Application;
@@ -13,12 +12,10 @@ use Illuminate\Validation\Rule;
 
 class PublicApplicationController extends Controller
 {
-    protected ApplicationService $applicationService;
     protected WhatsAppNotificationService $whatsappService;
 
-    public function __construct(ApplicationService $applicationService, WhatsAppNotificationService $whatsappService)
+    public function __construct(WhatsAppNotificationService $whatsappService)
     {
-        $this->applicationService = $applicationService;
         $this->whatsappService = $whatsappService;
     }
 
@@ -62,88 +59,12 @@ class PublicApplicationController extends Controller
     /**
      * Verify OTP and submit assistance application.
      */
-    public function submit(Request $request, HamletLocationService $locations)
+    public function submit(Request $_request)
     {
-        $hamletId = filter_var($request->input('hamlet_id'), FILTER_VALIDATE_INT) ?: null;
-        $hamletOptions = $locations->options()->first(
-            fn (array $option) => (int) $option['id'] === $hamletId
-        );
-
-        $validated = $request->validate([
-            'beneficiary_name' => 'required|string|max:150',
-            'nik' => 'nullable|string|max:20',
-            'kk_number' => 'nullable|string|max:20',
-            'beneficiary_phone' => 'nullable|string|max:30',
-            'hamlet_id' => ['required', 'integer', Rule::exists('hamlets', 'id')->where('status', 'active')],
-            'rt' => ['required', 'string', 'max:5', Rule::in($hamletOptions['rt_values'] ?? [])],
-            'rw' => ['required', 'string', 'max:5', Rule::in($hamletOptions['rw_values'] ?? [])],
-            'address' => 'required|string',
-            'is_unregistered' => 'nullable|boolean',
-            'assistance_type' => 'required|in:DISABILITAS,RTLH',
-            'reporter_name' => 'nullable|string',
-            'reporter_phone' => 'required|string',
-            'reporter_relationship' => 'nullable|string',
-            'description' => 'required|string|min:10',
-            'needs_description' => 'nullable|string',
-            'assistance_details' => 'required|array',
-            'assistance_details.damaged_components' => 'required_if:assistance_type,RTLH|array|min:1',
-            'assistance_details.damaged_components.*' => 'required|in:atap,dinding,lantai,sanitasi',
-            'assistance_details.damage_location' => 'nullable|string|max:500',
-            'assistance_details.disability_type' => 'required_if:assistance_type,DISABILITAS|in:fisik,penglihatan,pendengaran,wicara,lainnya',
-            'assistance_details.requested_device' => 'required_if:assistance_type,DISABILITAS|in:kursi_roda_standar,kursi_roda_cp,kruk,walker,tongkat_tunanetra,alat_bantu_dengar,alat_bantu_lainnya',
-            'assistance_details.functional_impact' => 'required_if:assistance_type,DISABILITAS|string|min:10',
-            'otp' => 'required|string',
-            'document_ids' => 'nullable|array',
-            'document_ids.*' => 'integer|exists:documents,id',
-        ]);
-
-        $validated['assistance_details'] = $validated['assistance_type'] === 'RTLH'
-            ? array_intersect_key($validated['assistance_details'], array_flip(['damaged_components', 'damage_location']))
-            : array_intersect_key($validated['assistance_details'], array_flip(['disability_type', 'requested_device', 'functional_impact']));
-
-        // Verify OTP from notifications table (last 10 mins)
-        $validStatuses = ['SENT'];
-        if ((bool) config('services.whatsapp.simulation', false) && app()->environment(['local', 'testing'])) {
-            $validStatuses[] = 'QUEUED';
-        }
-
-        $validOtp = Notification::where('recipient_phone', $validated['reporter_phone'])
-            ->where('event_type', 'OTP_VERIFICATION')
-            ->where('otp_code', $validated['otp'])
-            ->whereIn('status', $validStatuses)
-            ->where('otp_expires_at', '>', now())
-            ->exists();
-
-        $demoOtpAllowed = app()->environment(['local', 'testing']) && $validated['otp'] === '123456';
-        if (!$validOtp && !$demoOtpAllowed) {
-            return response()->json([
-                'success' => false,
-                'message' => 'Kode OTP tidak valid atau telah kedaluwarsa.',
-            ], 422);
-        }
-
-        $application = $this->applicationService->createApplication($validated);
-
-        // Link any pre-uploaded documents to this new application
-        if (!empty($validated['document_ids'])) {
-            \App\Models\Document::whereIn('id', $validated['document_ids'])
-                ->whereNull('application_id')
-                ->update(['application_id' => $application->id]);
-        }
-
-        // Send confirmation WhatsApp message
-        $this->whatsappService->notifyStatusChange($application, 'SUBMITTED', 'Pengajuan berhasil diterima dan masuk ke antrean verifikasi Kasun.');
-
         return response()->json([
-            'success' => true,
-            'message' => 'Pengajuan bantuan sosial berhasil dibuat.',
-            'data' => [
-                'id' => $application->id,
-                'ticket_number' => $application->ticket_number,
-                'status' => $application->status,
-                'submitted_at' => $application->submitted_at->toISOString(),
-            ],
-        ], 201);
+            'success' => false,
+            'message' => 'Pengajuan dengan lampiran multipart sedang direfaktor (Langkah 6).',
+        ], 501);
     }
 
     /**
@@ -160,7 +81,6 @@ class PublicApplicationController extends Controller
             'beneficiary',
             'hamlet',
             'latestVerification.verifier',
-            'documents' => fn($q) => $q->where('visibility', 'PUBLIC_MASKED'),
             'auditLogs' => fn($q) => $q->latest()
         ])->where('ticket_number', $ticket)->first();
 
@@ -199,7 +119,6 @@ class PublicApplicationController extends Controller
             'hamlet',
             'latestVerification.verifier',
             'auditLogs' => fn ($q) => $q->latest(),
-            'documents' => fn($q) => $q->where('visibility', 'PUBLIC_MASKED'),
         ])
             ->where(function ($q) use ($user) {
                 $q->where('reporter_phone', $user->phone);

@@ -50,6 +50,7 @@ Route::prefix('kasun')->middleware(['auth:sanctum', 'role:kasun,admin'])->group(
     Route::get('/reports/export', [KasunController::class, 'export']);
     Route::put('/applications/{id}/schedule', [KasunController::class, 'updateSchedule']);
     Route::post('/applications/{id}/survey', [KasunController::class, 'submitSurvey']);
+    Route::get('/documents/{id}', [DocumentController::class, 'downloadForKasun']);
 });
 
 // Pemerintah Desa (Kasi Kesra, Sekdes, Kades, Admin) - Dilindungi Sanctum & Peran Desa
@@ -58,17 +59,10 @@ Route::prefix('desa')->middleware(['auth:sanctum', 'role:admin'])->group(functio
     Route::post('/applications/{id}/verify', [DesaController::class, 'verify']);
     Route::post('/applications/{id}/forward', [DesaController::class, 'forward']);
     Route::get('/reports/beneficiaries/export', [DesaController::class, 'exportBeneficiaries']);
+    Route::get('/documents/{id}', [DocumentController::class, 'downloadForDesa']);
 });
 
-// Modul dokumen dan penyimpanan berkas privat
-Route::prefix('documents')->group(function () {
-    // Unauthenticated upload endpoint: limit requests per client IP
-    Route::post('/upload', [DocumentController::class, 'upload'])->middleware('throttle:30,1');
-    Route::get('/', [DocumentController::class, 'index']);
-    Route::get('/{id}', [DocumentController::class, 'show']);
-    Route::get('/{id}/file', [DocumentController::class, 'download']);
-    Route::delete('/{id}', [DocumentController::class, 'destroy'])->middleware('auth:sanctum');
-});
+Route::delete('/documents/{id}', [DocumentController::class, 'destroy'])->middleware('auth:sanctum');
 
 // Admin & System Management (Manajemen Aparatur, Wilayah Dusun, Pengaturan & Audit Log - PRD Seksi 21)
 Route::prefix('admin')->middleware(['auth:sanctum', 'role:admin'])->group(function () {
