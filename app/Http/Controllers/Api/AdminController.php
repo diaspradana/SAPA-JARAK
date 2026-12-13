@@ -10,6 +10,9 @@ use App\Models\Setting;
 use App\Models\AuditLog;
 use App\Models\Application;
 use App\Models\Document;
+use App\Http\Resources\AdminAccountResource;
+use App\Http\Resources\AdminHamletResource;
+use App\Http\Resources\AuditLogResource;
 use App\Services\AdminInvitationCodeService;
 use App\Services\HamletLocationService;
 use App\Support\LetterNumberFormat;
@@ -46,10 +49,14 @@ class AdminController extends Controller
             'action' => $action,
             'entity_type' => User::class,
             'entity_id' => $user->id,
-            'old_values' => $oldValues,
-            'new_values' => $action === 'USER_DELETED' ? null : $user->only([
-                'id', 'name', 'email', 'phone', 'role', 'hamlet_id', 'status',
-            ]),
+            'old_values' => $oldValues === null ? null : $this->safeUserAuditValues($oldValues),
+            'new_values' => $action === 'USER_DELETED'
+                ? null
+                : [
+                    'role' => $user->role,
+                    'hamlet_id' => $user->hamlet_id,
+                    'status' => $user->status,
+                ],
             'ip_address' => $request->ip(),
             'user_agent' => $request->userAgent(),
         ]);
@@ -95,7 +102,7 @@ class AdminController extends Controller
 
         return response()->json([
             'success' => true,
-            'data' => $users,
+            'data' => AdminAccountResource::collection($users)->resolve($request),
         ]);
     }
 
@@ -152,7 +159,7 @@ class AdminController extends Controller
             ], 422);
         }
 
-        $user = User::create([
+        $user = User::query()->forceCreate([
             'name' => $validated['name'],
             'email' => $validated['email'] ?? null,
             'phone' => $validated['phone'],
@@ -173,7 +180,7 @@ class AdminController extends Controller
         return response()->json([
             'success' => true,
             'message' => "Akun {$category} '{$user->name}' berhasil dibuat.",
-            'data' => $user->load('hamlet:id,name,code'),
+            'data' => (new AdminAccountResource($user->load('hamlet:id,name,code')))->resolve($request),
         ], 201);
     }
 
@@ -246,7 +253,7 @@ class AdminController extends Controller
         return response()->json([
             'success' => true,
             'message' => "Akun '{$user->name}' berhasil diperbarui.",
-            'data' => $user->load('hamlet:id,name,code'),
+            'data' => (new AdminAccountResource($user->load('hamlet:id,name,code')))->resolve($request),
         ]);
     }
 
@@ -261,14 +268,15 @@ class AdminController extends Controller
             ], 422);
         }
 
-        $oldValues = $user->only(['id', 'name', 'email', 'phone', 'role', 'hamlet_id', 'status']);
+        $oldValues = $user->only(['name', 'phone', 'role', 'hamlet_id', 'status']);
+        $displayName = $user->name;
         $this->syncKasunHamlet($user, $oldValues, true);
         $this->managedAccountAudit($request, 'USER_DELETED', $user, $oldValues);
         $user->delete();
 
         return response()->json([
             'success' => true,
-            'message' => "Akun '{$oldValues['name']}' berhasil dihapus.",
+            'message' => "Akun '{$displayName}' berhasil dihapus.",
         ]);
     }
 
@@ -313,7 +321,7 @@ class AdminController extends Controller
             'total_bytes' => (int) Document::sum('file_size'),
         ];
 
-        $villageProfile = Setting::getGroup('village');
+        $villageProfile = $this->safeSettingValues(Setting::getGroup('village'));
 
         return response()->json([
             'success' => true,
@@ -337,7 +345,12 @@ class AdminController extends Controller
      */
     public function users(Request $request)
     {
-        $query = User::with('hamlet:id,name,code,head_name');
+        $query = User::query()
+            ->select([
+                'id', 'name', 'email', 'phone', 'role', 'hamlet_id', 'status',
+                'nik', 'kk_number', 'rt', 'rw', 'address', 'created_at',
+            ])
+            ->with('hamlet:id,name,code');
 
         if ($request->filled('role')) {
             $query->where('role', $request->role);
@@ -366,7 +379,7 @@ class AdminController extends Controller
             $users = $query->get();
             return response()->json([
                 'success' => true,
-                'data' => $users,
+                'data' => AdminAccountResource::collection($users)->resolve($request),
                 'total' => $users->count(),
             ]);
         }
@@ -376,7 +389,7 @@ class AdminController extends Controller
 
         return response()->json([
             'success' => true,
-            'data' => $users->items(),
+            'data' => AdminAccountResource::collection(collect($users->items()))->resolve($request),
             'pagination' => [
                 'current_page' => $users->currentPage(),
                 'last_page' => $users->lastPage(),
@@ -391,11 +404,18 @@ class AdminController extends Controller
      */
     public function showUser(int $id)
     {
-        $user = User::with('hamlet')->withCount(['verifications', 'auditLogs'])->findOrFail($id);
+        $user = User::query()
+            ->select([
+                'id', 'name', 'email', 'phone', 'role', 'hamlet_id', 'status',
+                'nik', 'kk_number', 'rt', 'rw', 'address', 'created_at',
+            ])
+            ->with('hamlet:id,name,code')
+            ->withCount(['verifications', 'auditLogs'])
+            ->findOrFail($id);
 
         return response()->json([
             'success' => true,
-            'data' => $user,
+            'data' => (new AdminAccountResource($user))->resolve(request()),
         ]);
     }
 
@@ -408,7 +428,7 @@ class AdminController extends Controller
             'name' => 'required|string|max:255',
             'email' => 'required|email|max:255|unique:users,email',
             'phone' => 'required|string|max:30|unique:users,phone',
-            'password' => 'required|string|min:6',
+            'password' => 'required|string|min:8',
             'role' => 'required|in:admin,kasun,public',
             'hamlet_id' => [
                 'nullable',
@@ -418,7 +438,7 @@ class AdminController extends Controller
             'status' => 'nullable|in:active,inactive',
         ]);
 
-        $user = User::create([
+        $user = User::query()->forceCreate([
             'name' => $validated['name'],
             'email' => $validated['email'],
             'phone' => $validated['phone'],
@@ -448,10 +468,6 @@ class AdminController extends Controller
             'entity_type' => User::class,
             'entity_id' => $user->id,
             'new_values' => [
-                'id' => $user->id,
-                'name' => $user->name,
-                'email' => $user->email,
-                'phone' => $user->phone,
                 'role' => $user->role,
                 'hamlet_id' => $user->hamlet_id,
                 'status' => $user->status,
@@ -463,7 +479,7 @@ class AdminController extends Controller
         return response()->json([
             'success' => true,
             'message' => "Akun aparatur desa '{$user->name}' ({$user->role}) berhasil ditambahkan.",
-            'data' => $user->load('hamlet'),
+            'data' => (new AdminAccountResource($user->load('hamlet:id,name,code')))->resolve($request),
         ], 201);
     }
 
@@ -478,16 +494,13 @@ class AdminController extends Controller
             'name' => 'sometimes|required|string|max:255',
             'email' => ['sometimes', 'required', 'email', 'max:255', Rule::unique('users')->ignore($user->id)],
             'phone' => ['sometimes', 'required', 'string', 'max:30', Rule::unique('users')->ignore($user->id)],
-            'password' => 'nullable|string|min:6',
+            'password' => 'nullable|string|min:8',
             'role' => 'sometimes|required|in:admin,kasun,public',
             'hamlet_id' => 'nullable|exists:hamlets,id',
             'status' => 'sometimes|required|in:active,inactive',
         ]);
 
         $oldValues = [
-            'name' => $user->name,
-            'email' => $user->email,
-            'phone' => $user->phone,
             'role' => $user->role,
             'hamlet_id' => $user->hamlet_id,
             'status' => $user->status,
@@ -498,13 +511,15 @@ class AdminController extends Controller
         }
         unset($validated['password']);
 
+        $role = $validated['role'] ?? null;
+        unset($validated['role']);
         $user->fill($validated);
+        if ($role !== null) {
+            $user->role = $role;
+        }
         $user->save();
 
         $newValues = [
-            'name' => $user->name,
-            'email' => $user->email,
-            'phone' => $user->phone,
             'role' => $user->role,
             'hamlet_id' => $user->hamlet_id,
             'status' => $user->status,
@@ -527,7 +542,7 @@ class AdminController extends Controller
         return response()->json([
             'success' => true,
             'message' => "Data aparatur '{$user->name}' berhasil diperbarui.",
-            'data' => $user->load('hamlet'),
+            'data' => (new AdminAccountResource($user->load('hamlet:id,name,code')))->resolve($request),
         ]);
     }
 
@@ -547,13 +562,7 @@ class AdminController extends Controller
             ], 422);
         }
 
-        $oldValues = [
-            'id' => $user->id,
-            'name' => $user->name,
-            'email' => $user->email,
-            'role' => $user->role,
-            'hamlet_id' => $user->hamlet_id,
-        ];
+        $oldValues = ['role' => $user->role, 'hamlet_id' => $user->hamlet_id];
 
         $user->delete();
 
@@ -570,7 +579,7 @@ class AdminController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => "Akun aparatur '{$oldValues['name']}' berhasil dihapus dari sistem.",
+            'message' => "Akun aparatur berhasil dihapus dari sistem.",
         ]);
     }
 
@@ -587,7 +596,7 @@ class AdminController extends Controller
 
         return response()->json([
             'success' => true,
-            'data' => $hamlets,
+            'data' => AdminHamletResource::collection($hamlets)->resolve(request()),
         ]);
     }
 
@@ -596,11 +605,13 @@ class AdminController extends Controller
      */
     public function showHamlet(int $id)
     {
-        $hamlet = Hamlet::with(['users:id,name,role,phone,email,status'])->withCount(['applications', 'beneficiaries'])->findOrFail($id);
+        $hamlet = Hamlet::with(['users:id,name,role,phone,email,status'])
+            ->withCount(['applications', 'beneficiaries'])
+            ->findOrFail($id);
 
         return response()->json([
             'success' => true,
-            'data' => $hamlet,
+            'data' => (new AdminHamletResource($hamlet))->resolve(request()),
         ]);
     }
 
@@ -632,7 +643,11 @@ class AdminController extends Controller
             'action' => 'HAMLET_CREATED',
             'entity_type' => Hamlet::class,
             'entity_id' => $hamlet->id,
-            'new_values' => $hamlet->toArray(),
+            'new_values' => [
+                'name' => $hamlet->name,
+                'code' => $hamlet->code,
+                'status' => $hamlet->status,
+            ],
             'ip_address' => $request->ip(),
             'user_agent' => $request->userAgent(),
         ]);
@@ -640,7 +655,7 @@ class AdminController extends Controller
         return response()->json([
             'success' => true,
             'message' => "Wilayah dusun '{$hamlet->name}' ({$hamlet->code}) berhasil ditambahkan.",
-            'data' => $hamlet,
+            'data' => (new AdminHamletResource($hamlet))->resolve($request),
         ], 201);
     }
 
@@ -659,7 +674,7 @@ class AdminController extends Controller
             'status' => 'sometimes|required|in:active,inactive',
         ]);
 
-        $oldValues = $hamlet->only(['name', 'code', 'head_name', 'head_phone', 'status']);
+        $oldValues = $hamlet->only(['name', 'code', 'status']);
 
         if (isset($validated['code'])) {
             $validated['code'] = strtoupper($validated['code']);
@@ -675,7 +690,7 @@ class AdminController extends Controller
             'entity_type' => Hamlet::class,
             'entity_id' => $hamlet->id,
             'old_values' => $oldValues,
-            'new_values' => $hamlet->only(['name', 'code', 'head_name', 'head_phone', 'status']),
+            'new_values' => $hamlet->only(['name', 'code', 'status']),
             'ip_address' => $request->ip(),
             'user_agent' => $request->userAgent(),
         ]);
@@ -683,7 +698,7 @@ class AdminController extends Controller
         return response()->json([
             'success' => true,
             'message' => "Data dusun '{$hamlet->name}' berhasil diperbarui.",
-            'data' => $hamlet,
+            'data' => (new AdminHamletResource($hamlet))->resolve($request),
         ]);
     }
 
@@ -701,7 +716,7 @@ class AdminController extends Controller
             ], 422);
         }
 
-        $oldValues = $hamlet->toArray();
+        $oldValues = $hamlet->only(['name', 'code', 'status']);
         $hamlet->delete();
 
         $actor = Auth::user();
@@ -731,15 +746,11 @@ class AdminController extends Controller
      */
     public function invitationCode(AdminInvitationCodeService $invitationCodes)
     {
-        $info = $invitationCodes->getOrInitializeForAdmin();
-
         return response()->json([
             'success' => true,
             'data' => [
-                'code' => $info['code'],
-                'source' => $info['source'],
-                'updated_at' => $info['updated_at'],
                 'has_existing_admin' => $invitationCodes->hasExistingAdmin(),
+                'invitation' => $invitationCodes->metadata(),
             ],
         ]);
     }
@@ -749,28 +760,37 @@ class AdminController extends Controller
      */
     public function regenerateInvitationCode(Request $request, AdminInvitationCodeService $invitationCodes)
     {
-        $info = $invitationCodes->regenerate();
+        $validated = $request->validate([
+            'role' => ['required', Rule::in(['admin', 'kasun'])],
+            'expires_in_hours' => ['sometimes', 'integer', 'min:1', 'max:168'],
+        ]);
+        $info = $invitationCodes->issue(
+            $validated['role'],
+            (int) ($validated['expires_in_hours'] ?? 24)
+        );
 
         $actor = Auth::user();
         AuditLog::create([
             'user_id' => $actor?->id,
             'actor_name' => $actor?->name ?? 'Administrator',
-            'action' => 'ADMIN_INVITATION_CODE_REGENERATED',
+            'action' => 'STAFF_INVITATION_CODE_ISSUED',
             'entity_type' => Setting::class,
             'old_values' => null,
-            'new_values' => ['setting' => AdminInvitationCodeService::SETTING_KEY, 'regenerated' => true],
+            'new_values' => [
+                'role' => $info['role'],
+                'expires_at' => $info['expires_at'],
+            ],
             'ip_address' => $request->ip(),
             'user_agent' => $request->userAgent(),
         ]);
 
         return response()->json([
             'success' => true,
-            'message' => 'Kode undangan administrator baru berhasil dibuat secara acak.',
+            'message' => 'Kode undangan dibuat. Kode hanya ditampilkan pada respons ini.',
             'data' => [
                 'code' => $info['code'],
-                'source' => $info['source'],
-                'updated_at' => $info['updated_at'],
-                'has_existing_admin' => $invitationCodes->hasExistingAdmin(),
+                'role' => $info['role'],
+                'expires_at' => $info['expires_at'],
             ],
         ]);
     }
@@ -783,7 +803,7 @@ class AdminController extends Controller
         $group = $request->query('group');
 
         if ($group) {
-            $settings = Setting::getGroup($group);
+            $settings = $this->safeSettingValues(Setting::getGroup($group));
             return response()->json([
                 'success' => true,
                 'group' => $group,
@@ -791,8 +811,22 @@ class AdminController extends Controller
             ]);
         }
 
-        $allGrouped = Setting::getAllGrouped();
-        $rawSettings = Setting::all();
+        $allGrouped = [];
+        foreach (Setting::getAllGrouped() as $settingGroup => $values) {
+            $allGrouped[$settingGroup] = $this->safeSettingValues($values);
+        }
+        $rawSettings = Setting::query()
+            ->whereNotIn('key', $this->sensitiveSettingKeys())
+            ->orderBy('key')
+            ->get(['key', 'value', 'group', 'type', 'description', 'updated_at'])
+            ->map(fn (Setting $setting) => [
+                'key' => $setting->key,
+                'value' => $setting->value,
+                'group' => $setting->group,
+                'type' => $setting->type,
+                'description' => $setting->description,
+                'updated_at' => $setting->updated_at?->toISOString(),
+            ]);
 
         return response()->json([
             'success' => true,
@@ -814,6 +848,13 @@ class AdminController extends Controller
                 'message' => 'Format payload pengaturan tidak valid. Kirimkan pasangan key-value konfigurasi.',
             ], 422);
         }
+        if (array_filter(array_keys($payload), fn ($key) =>
+            is_string($key) && $this->isSensitiveSettingKey($key)
+        )) {
+            throw ValidationException::withMessages([
+                'settings' => 'Pengaturan kredensial tidak dapat diubah melalui endpoint umum.',
+            ]);
+        }
 
         if (array_key_exists('letter.number_format', $payload)) {
             $this->validateLetterNumberFormat(
@@ -822,8 +863,7 @@ class AdminController extends Controller
             );
         }
 
-        $oldValues = [];
-        $newValues = [];
+        $changedKeys = [];
 
         foreach ($payload as $key => $value) {
             // Skip non-string or reserved keys if passed at top level
@@ -832,13 +872,11 @@ class AdminController extends Controller
             }
 
             $currentSetting = Setting::where('key', $key)->first();
-            $oldValues[$key] = $currentSetting ? Setting::get($key) : null;
-
             // Auto-group based on the setting key prefix.
             $prefix = explode('.', $key)[0] ?? 'general';
 
             Setting::set($key, $value, $currentSetting?->group ?? $prefix);
-            $newValues[$key] = Setting::get($key);
+            $changedKeys[] = $key;
         }
 
         // Record audit log
@@ -848,8 +886,8 @@ class AdminController extends Controller
             'actor_name' => $actor?->name ?? 'Administrator',
             'action' => 'SETTINGS_UPDATED',
             'entity_type' => Setting::class,
-            'old_values' => $oldValues,
-            'new_values' => $newValues,
+            'old_values' => null,
+            'new_values' => ['changed_keys' => $changedKeys],
             'ip_address' => $request->ip(),
             'user_agent' => $request->userAgent(),
         ]);
@@ -857,7 +895,9 @@ class AdminController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Konfigurasi pengaturan administrasi berhasil diperbarui.',
-            'data' => Setting::getAllGrouped(),
+            'data' => collect(Setting::getAllGrouped())
+                ->map(fn (array $values) => $this->safeSettingValues($values))
+                ->all(),
         ]);
     }
 
@@ -866,12 +906,13 @@ class AdminController extends Controller
      */
     public function getSettingByKey(string $key)
     {
+        abort_if($this->isSensitiveSettingKey($key), 404, 'Pengaturan tidak ditemukan.');
         $setting = Setting::where('key', $key)->first();
 
         if (!$setting) {
             return response()->json([
                 'success' => false,
-                'message' => "Pengaturan dengan kunci '{$key}' tidak ditemukan.",
+                'message' => 'Pengaturan tidak ditemukan.',
             ], 404);
         }
 
@@ -879,7 +920,14 @@ class AdminController extends Controller
             'success' => true,
             'key' => $key,
             'value' => Setting::get($key),
-            'setting' => $setting,
+            'setting' => [
+                'key' => $setting->key,
+                'value' => $setting->value,
+                'group' => $setting->group,
+                'type' => $setting->type,
+                'description' => $setting->description,
+                'updated_at' => $setting->updated_at?->toISOString(),
+            ],
         ]);
     }
 
@@ -888,6 +936,7 @@ class AdminController extends Controller
      */
     public function updateSettingByKey(Request $request, string $key)
     {
+        abort_if($this->isSensitiveSettingKey($key), 404, 'Pengaturan tidak ditemukan.');
         $validated = $request->validate([
             'value' => 'required',
         ]);
@@ -896,8 +945,7 @@ class AdminController extends Controller
             $this->validateLetterNumberFormat($validated['value'], 'value');
         }
 
-        $oldValue = Setting::get($key);
-        $setting = Setting::set($key, $validated['value']);
+        Setting::set($key, $validated['value']);
 
         $actor = Auth::user();
         AuditLog::create([
@@ -905,8 +953,8 @@ class AdminController extends Controller
             'actor_name' => $actor?->name ?? 'Administrator',
             'action' => 'SETTING_UPDATED',
             'entity_type' => Setting::class,
-            'old_values' => [$key => $oldValue],
-            'new_values' => [$key => Setting::get($key)],
+            'old_values' => null,
+            'new_values' => ['changed_keys' => [$key]],
             'ip_address' => $request->ip(),
             'user_agent' => $request->userAgent(),
         ]);
@@ -917,6 +965,38 @@ class AdminController extends Controller
             'key' => $key,
             'value' => Setting::get($key),
         ]);
+    }
+
+    private function safeSettingValues(array $values): array
+    {
+        return array_filter(
+            $values,
+            fn ($value, $key) => is_string($key) && !$this->isSensitiveSettingKey($key),
+            ARRAY_FILTER_USE_BOTH
+        );
+    }
+
+    private function sensitiveSettingKeys(): array
+    {
+        return array_values(array_filter(
+            Setting::query()->pluck('key')->all(),
+            fn ($key) => is_string($key) && $this->isSensitiveSettingKey($key)
+        ));
+    }
+
+    private function isSensitiveSettingKey(string $key): bool
+    {
+        $normalized = strtolower($key);
+
+        return preg_match(
+            '/(^|[._-])(password|token|secret|credential|private[-_]key|api[-_]key|invitation[-_]code|registration[-_]code)([._-]|$)/',
+            $normalized
+        ) === 1;
+    }
+
+    private function safeUserAuditValues(array $values): array
+    {
+        return array_intersect_key($values, array_flip(['role', 'hamlet_id', 'status']));
     }
 
     private function validateLetterNumberFormat(mixed $value, string $field): void
@@ -937,9 +1017,8 @@ class AdminController extends Controller
     public function auditLogs(Request $request)
     {
         $query = AuditLog::with([
-            'user:id,name,role,email',
-            'application:id,ticket,status,assistance_type,beneficiary_id',
-            'application.beneficiary:id,name',
+            'user:id,name,role',
+            'application:id,ticket_number,status,assistance_type',
         ]);
 
         if ($request->filled('action')) {
@@ -995,7 +1074,7 @@ class AdminController extends Controller
         return response()->json([
             'success' => true,
             'stats' => $stats,
-            'data' => $logs->items(),
+            'data' => AuditLogResource::collection(collect($logs->items()))->resolve($request),
             'pagination' => [
                 'current_page' => $logs->currentPage(),
                 'last_page' => $logs->lastPage(),
@@ -1011,14 +1090,13 @@ class AdminController extends Controller
     public function showAuditLog(int $id)
     {
         $log = AuditLog::with([
-            'user:id,name,role,email',
-            'application:id,ticket,status,assistance_type,beneficiary_id',
-            'application.beneficiary:id,name',
+            'user:id,name,role',
+            'application:id,ticket_number,status,assistance_type',
         ])->findOrFail($id);
 
         return response()->json([
             'success' => true,
-            'data' => $log,
+            'data' => (new AuditLogResource($log))->resolve(request()),
         ]);
     }
 }

@@ -120,9 +120,7 @@ class ApplicationSeeder extends Seeder
                 array_merge($example['beneficiary'], ['hamlet_id' => $hamlet->id]),
             );
 
-            $application = Application::updateOrCreate(
-                ['ticket_number' => $example['ticket_number']],
-                [
+            $attributes = [
                     'beneficiary_id' => $beneficiary->id,
                     'hamlet_id' => $hamlet->id,
                     'reporter_name' => $example['reporter_name'],
@@ -136,8 +134,15 @@ class ApplicationSeeder extends Seeder
                     'status_note' => $example['status_note'],
                     'submitted_at' => $example['submitted_at'],
                     'verified_at' => $example['verified_at'],
-                ],
-            );
+                ];
+            $status = $attributes['status'];
+            unset($attributes['status']);
+            $application = Application::withTrashed()->firstOrNew([
+                'ticket_number' => $example['ticket_number'],
+            ]);
+            $application->fill($attributes);
+            $application->status = $status;
+            $application->save();
 
             if ($example['survey'] !== null) {
                 $survey = $example['survey'];

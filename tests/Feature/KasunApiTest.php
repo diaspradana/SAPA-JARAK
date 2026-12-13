@@ -32,7 +32,7 @@ class KasunApiTest extends TestCase
             'code' => 'STL',
             'status' => 'active',
         ]);
-        $this->kasun = User::create([
+        $this->kasun = User::query()->forceCreate([
             'name' => 'Kasun Utara',
             'email' => 'kasun.utara@example.test',
             'phone' => '081234567890',
@@ -80,7 +80,7 @@ class KasunApiTest extends TestCase
 
     public function test_kasun_without_assigned_hamlet_cannot_list_all_applications(): void
     {
-        $unassignedKasun = User::create([
+        $unassignedKasun = User::query()->forceCreate([
             'name' => 'Kasun Belum Ditugaskan',
             'email' => 'kasun.belum@example.test',
             'phone' => '081234567891',
@@ -101,7 +101,7 @@ class KasunApiTest extends TestCase
             'address' => 'RT 01 / RW 01',
         ]);
 
-        return Application::create([
+        return Application::query()->forceCreate([
             'ticket_number' => 'TEST-' . $hamlet->code . '-' . uniqid(),
             'beneficiary_id' => $beneficiary->id,
             'hamlet_id' => $hamlet->id,

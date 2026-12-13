@@ -244,6 +244,9 @@ class DesaWorkflowApiTest extends TestCase
         $this->assertStringContainsString('hamlet_id,dusun,jenis_bantuan,status,jumlah', $csv);
         $this->assertStringNotContainsString($this->beneficiary->name, $csv);
         $this->assertStringNotContainsString($this->beneficiary->nik, $csv);
+        $audit = AuditLog::where('action', 'DESA_RECAP_EXPORTED')->firstOrFail();
+        $this->assertSame(1, $audit->new_values['row_count']);
+        $this->assertSame(['format' => 'csv'], $audit->new_values['filters']);
     }
 
     public function test_forward_application_route_is_not_a_stub(): void
@@ -435,7 +438,7 @@ class DesaWorkflowApiTest extends TestCase
         static $counter = 0;
         $counter++;
 
-        return User::create([
+        return User::query()->forceCreate([
             'name' => ucfirst($role) . ' Uji',
             'email' => "{$role}{$counter}@example.test",
             'phone' => '081234567' . str_pad((string) $counter, 3, '0', STR_PAD_LEFT),
@@ -450,7 +453,7 @@ class DesaWorkflowApiTest extends TestCase
         static $counter = 0;
         $counter++;
 
-        return Application::create([
+        return Application::query()->forceCreate([
             'ticket_number' => 'SPJ-2026-' . str_pad((string) $counter, 4, '0', STR_PAD_LEFT),
             'beneficiary_id' => $this->beneficiary->id,
             'hamlet_id' => $this->hamlet->id,

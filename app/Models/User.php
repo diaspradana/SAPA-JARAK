@@ -18,7 +18,6 @@ class User extends Authenticatable
         'email',
         'phone',
         'password',
-        'role',
         'hamlet_id',
         'status',
         'nik',

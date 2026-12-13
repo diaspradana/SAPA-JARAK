@@ -130,10 +130,9 @@ class VerificationService
             throw $exception;
         }
 
-        $notificationNote = $data['recommendation'] === Recommendation::PERLU_DILENGKAPI->value
-            ? trim((string) $data['status_note'])
-            : null;
-        $this->notifyStatusChange($application, $notificationNote);
+        if ($application->status === ApplicationStatus::NEEDS_COMPLETION) {
+            $this->notifyApplicationReturned($application);
+        }
 
         return $application;
     }
@@ -226,7 +225,7 @@ class VerificationService
             throw $exception;
         }
 
-        $this->notifyStatusChange($application);
+        $this->notifyApplicationReceived($application);
 
         return $application;
     }
@@ -306,25 +305,32 @@ class VerificationService
             } catch (Throwable $exception) {
                 Log::critical('Gagal membersihkan berkas privat setelah transaksi Kasun dibatalkan.', [
                     'document_id' => $document->id,
-                    'file_path' => $document->file_path,
-                    'exception' => $exception->getMessage(),
+                    'exception_class' => $exception::class,
                 ]);
             }
         }
     }
 
-    private function notifyStatusChange(Application $application, ?string $note = null): void
+    private function notifyApplicationReturned(Application $application): void
     {
         try {
-            $this->whatsapp->notifyStatusChange(
-                $application,
-                $application->status?->value ?? '',
-                $note
-            );
+            $this->whatsapp->notifyApplicationReturned($application);
         } catch (Throwable $exception) {
-            Log::error('Kasun menyimpan perubahan, tetapi notifikasi WhatsApp gagal.', [
+            Log::warning('Kasun menyimpan perubahan, tetapi notifikasi WhatsApp gagal.', [
                 'application_id' => $application->id,
-                'exception' => $exception->getMessage(),
+                'exception_class' => $exception::class,
+            ]);
+        }
+    }
+
+    private function notifyApplicationReceived(Application $application): void
+    {
+        try {
+            $this->whatsapp->notifyApplicationReceived($application);
+        } catch (Throwable $exception) {
+            Log::warning('Data Kasun tersimpan, tetapi notifikasi WhatsApp gagal.', [
+                'application_id' => $application->id,
+                'exception_class' => $exception::class,
             ]);
         }
     }

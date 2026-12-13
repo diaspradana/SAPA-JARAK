@@ -18,7 +18,7 @@ use App\Http\Controllers\Api\DocumentRequirementController;
 */
 
 // Warga (Citizen) Authenticated Routes - Portal Mandiri Warga Masyarakat
-Route::prefix('warga')->middleware('auth:sanctum')->group(function () {
+Route::prefix('warga')->middleware(['auth:sanctum', 'token.lifetime'])->group(function () {
     Route::get('/applications', [PublicApplicationController::class, 'myApplications'])
         ->middleware('role:public');
     Route::get('/notifications', [PublicApplicationController::class, 'myNotifications'])
@@ -45,20 +45,27 @@ Route::prefix('public')->group(function () {
 
 // Auth Routes (Login Resmi & Demo Switcher)
 Route::prefix('auth')->group(function () {
-    Route::get('/admin-registration-status', [AuthController::class, 'adminRegistrationStatus']);
-    Route::post('/register', [AuthController::class, 'register']);
-    Route::post('/login', [AuthController::class, 'login']);
-    Route::get('/demo-accounts', [AuthController::class, 'demoAccounts']);
+    Route::get('/admin-registration-status', [AuthController::class, 'adminRegistrationStatus'])
+        ->middleware('throttle:public-track');
+    Route::post('/register', [AuthController::class, 'register'])
+        ->middleware('throttle:auth-register');
+    Route::post('/register-staff', [AuthController::class, 'registerStaff'])
+        ->middleware('throttle:staff-register');
+    Route::post('/login', [AuthController::class, 'login'])
+        ->middleware('throttle:auth-login');
+    Route::get('/demo-accounts', [AuthController::class, 'demoAccounts'])
+        ->middleware('throttle:public-track');
 
-    Route::middleware('auth:sanctum')->group(function () {
+    Route::middleware(['auth:sanctum', 'token.lifetime'])->group(function () {
         Route::get('/me', [AuthController::class, 'me']);
         Route::post('/logout', [AuthController::class, 'logout']);
+        Route::post('/logout-all', [AuthController::class, 'logoutAll']);
         Route::put('/password', [AuthController::class, 'updatePassword']);
     });
 });
 
 // Kasun (Surveyor & Verifikator Wilayah) - Dilindungi Sanctum & Peran Kasun
-Route::prefix('kasun')->middleware(['auth:sanctum', 'role:kasun'])->group(function () {
+Route::prefix('kasun')->middleware(['auth:sanctum', 'token.lifetime', 'role:kasun'])->group(function () {
     Route::get('/queue', [KasunController::class, 'queue']);
     Route::get('/reports/export', [KasunController::class, 'export']);
     Route::get('/survey-criteria', [KasunController::class, 'surveyCriteria']);
@@ -70,7 +77,7 @@ Route::prefix('kasun')->middleware(['auth:sanctum', 'role:kasun'])->group(functi
 });
 
 // Pemerintah Desa (Kasi Kesra, Sekdes, Kades, Admin) - Dilindungi Sanctum & Peran Desa
-Route::prefix('desa')->middleware(['auth:sanctum', 'role:admin'])->group(function () {
+Route::prefix('desa')->middleware(['auth:sanctum', 'token.lifetime', 'role:admin', 'throttle:admin-sensitive'])->group(function () {
     Route::get('/dashboard', [DesaController::class, 'dashboard']);
     Route::get('/applications/{id}', [DesaController::class, 'showApplication']);
     Route::get('/applications/{id}/package.pdf', [DesaController::class, 'packagePdf']);
@@ -103,10 +110,11 @@ Route::prefix('desa')->middleware(['auth:sanctum', 'role:admin'])->group(functio
     Route::delete('/document-requirements/{id}', [DocumentRequirementController::class, 'destroy']);
 });
 
-Route::delete('/documents/{id}', [DocumentController::class, 'destroy'])->middleware('auth:sanctum');
+Route::delete('/documents/{id}', [DocumentController::class, 'destroy'])
+    ->middleware(['auth:sanctum', 'token.lifetime']);
 
 // Admin & System Management (Manajemen Aparatur, Wilayah Dusun, Pengaturan & Audit Log - PRD Seksi 21)
-Route::prefix('admin')->middleware(['auth:sanctum', 'role:admin'])->group(function () {
+Route::prefix('admin')->middleware(['auth:sanctum', 'token.lifetime', 'role:admin', 'throttle:admin-sensitive'])->group(function () {
     // Ringkasan Sistem & Telemetri
     Route::get('/overview', [AdminController::class, 'overview']);
 
@@ -132,7 +140,8 @@ Route::prefix('admin')->middleware(['auth:sanctum', 'role:admin'])->group(functi
 
     // Pengaturan sistem
     Route::get('/invitation-code', [AdminController::class, 'invitationCode']);
-    Route::post('/invitation-code/regenerate', [AdminController::class, 'regenerateInvitationCode']);
+    Route::post('/invitation-code/regenerate', [AdminController::class, 'regenerateInvitationCode'])
+        ->middleware('throttle:admin-invitation-issue');
     Route::get('/settings', [AdminController::class, 'settings']);
     Route::put('/settings', [AdminController::class, 'updateSettings']);
     Route::get('/settings/{key}', [AdminController::class, 'getSettingByKey']);

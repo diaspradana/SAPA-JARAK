@@ -4,86 +4,165 @@ namespace App\Services;
 
 use App\Models\Setting;
 use App\Models\User;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class AdminInvitationCodeService
 {
     public const SETTING_KEY = 'admin_registration_code';
 
-    /**
-     * Check whether at least one administrator account already exists.
-     */
     public function hasExistingAdmin(): bool
     {
-        return User::where('role', 'admin')->exists();
+        return User::query()->where('role', 'admin')->exists();
     }
 
     /**
-     * Get the currently active administrator invitation code (DB setting first, then .env fallback).
+     * The plaintext is returned only once to the authenticated issuer.
+     *
+     * @return array{code: string, role: string, expires_at: string}
      */
-    public function getActiveCode(): string
+    public function issue(string $role, int $expiresInHours = 24): array
     {
-        $dbCode = trim((string) Setting::get(self::SETTING_KEY, ''));
-        if ($dbCode !== '') {
-            return $dbCode;
+        if (!in_array($role, ['admin', 'kasun'], true)) {
+            throw ValidationException::withMessages([
+                'role' => 'Role invitation tidak valid.',
+            ]);
         }
 
-        return trim((string) config('services.admin_registration_code', ''));
-    }
-
-    /**
-     * Get metadata for the active invitation code, generating one if none exists yet.
-     */
-    public function getOrInitializeForAdmin(): array
-    {
-        $setting = Setting::where('key', self::SETTING_KEY)->first();
-        $code = $this->getActiveCode();
-
-        if ($code === '') {
-            return $this->regenerate();
+        if ($expiresInHours < 1 || $expiresInHours > 168) {
+            throw ValidationException::withMessages([
+                'expires_in_hours' => 'Masa berlaku kode harus antara 1 sampai 168 jam.',
+            ]);
         }
 
-        return [
-            'code' => $code,
-            'source' => $setting && trim((string) $setting->value) !== '' ? 'database' : 'env',
-            'updated_at' => $setting?->updated_at?->toIso8601String(),
-        ];
-    }
-
-    /**
-     * Ensure an invitation code exists after the first administrator registers.
-     */
-    public function ensureCodeAfterFirstAdmin(): void
-    {
-        if ($this->getActiveCode() === '') {
-            $this->regenerate();
-        }
-    }
-
-    /**
-     * Generate and persist a new random administrator invitation code.
-     */
-    public function regenerate(): array
-    {
         $code = $this->generateRandomCode();
-        $setting = Setting::set(
-            self::SETTING_KEY,
-            $code,
-            'security',
-            'string',
-            'Kode undangan acak untuk pendaftaran Admin Desa berikutnya'
-        );
+        $expiresAt = now()->addHours($expiresInHours);
+        $payload = [
+            'version' => 1,
+            'hash' => $this->hashCode($code),
+            'role' => $role,
+            'expires_at' => $expiresAt->toISOString(),
+            'used_at' => null,
+        ];
+
+        DB::transaction(function () use ($payload): void {
+            Setting::query()
+                ->where('key', self::SETTING_KEY)
+                ->lockForUpdate()
+                ->first();
+
+            Setting::set(
+                self::SETTING_KEY,
+                json_encode($payload, JSON_THROW_ON_ERROR),
+                'security',
+                'string',
+                'Invitation code petugas tersimpan dalam bentuk hash'
+            );
+        });
 
         return [
             'code' => $code,
-            'source' => 'database',
-            'updated_at' => $setting->updated_at?->toIso8601String(),
+            'role' => $role,
+            'expires_at' => $expiresAt->toISOString(),
         ];
     }
 
     /**
-     * Generate a cryptographically random code formatted as ADM-XXXX-XXXX.
+     * Must be called inside the account-creation transaction.
      */
-    protected function generateRandomCode(): string
+    public function consume(string $code, string $requestedRole): bool
+    {
+        $setting = Setting::query()
+            ->where('key', self::SETTING_KEY)
+            ->lockForUpdate()
+            ->first();
+
+        $payload = $this->decode($setting?->value);
+        if ($payload === null) {
+            return false;
+        }
+
+        $expiresAt = strtotime((string) ($payload['expires_at'] ?? ''));
+        if (
+            !is_string($payload['hash'] ?? null)
+            || !is_string($payload['role'] ?? null)
+            || !is_string($payload['used_at'] ?? null) && ($payload['used_at'] ?? null) !== null
+            || $expiresAt === false
+            || $expiresAt <= now()->timestamp
+            || $payload['used_at'] !== null
+            || !hash_equals($payload['role'], $requestedRole)
+            || !hash_equals($payload['hash'], $this->hashCode($code))
+        ) {
+            return false;
+        }
+
+        $hasAdmin = User::query()->where('role', 'admin')->lockForUpdate()->exists();
+        if (!$hasAdmin && $requestedRole !== 'admin') {
+            return false;
+        }
+
+        $payload['used_at'] = now()->toISOString();
+        $setting->value = json_encode($payload, JSON_THROW_ON_ERROR);
+        $setting->type = 'string';
+        $setting->save();
+
+        return true;
+    }
+
+    /**
+     * Never returns the stored hash or plaintext code.
+     *
+     * @return array{role: ?string, expires_at: ?string, used: bool, active: bool}
+     */
+    public function metadata(): array
+    {
+        $setting = Setting::query()->where('key', self::SETTING_KEY)->first();
+        $payload = $this->decode($setting?->value);
+        if ($payload === null) {
+            return [
+                'role' => null,
+                'expires_at' => null,
+                'used' => false,
+                'active' => false,
+            ];
+        }
+
+        $expiresAt = strtotime((string) ($payload['expires_at'] ?? ''));
+        $used = ($payload['used_at'] ?? null) !== null;
+
+        return [
+            'role' => is_string($payload['role'] ?? null) ? $payload['role'] : null,
+            'expires_at' => is_string($payload['expires_at'] ?? null) ? $payload['expires_at'] : null,
+            'used' => $used,
+            'active' => !$used && $expiresAt !== false && $expiresAt > now()->timestamp,
+        ];
+    }
+
+    private function decode(?string $value): ?array
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        $payload = json_decode($value, true);
+        if (!is_array($payload) || ($payload['version'] ?? null) !== 1) {
+            return null;
+        }
+
+        return $payload;
+    }
+
+    private function hashCode(string $code): string
+    {
+        $key = (string) config('app.key');
+        if ($key === '') {
+            throw new \RuntimeException('APP_KEY harus dikonfigurasi untuk membuat invitation code.');
+        }
+
+        return hash_hmac('sha256', strtoupper(trim($code)), $key);
+    }
+
+    private function generateRandomCode(): string
     {
         $alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
         $maxIndex = strlen($alphabet) - 1;
@@ -95,6 +174,6 @@ class AdminInvitationCodeService
             $part2 .= $alphabet[random_int(0, $maxIndex)];
         }
 
-        return "ADM-{$part1}-{$part2}";
+        return "STAFF-{$part1}-{$part2}";
     }
 }

@@ -728,7 +728,7 @@ class PublicApplicationApiTest extends TestCase
 
     private function makeUser(string $phone): User
     {
-        return User::create([
+        return User::query()->forceCreate([
             'name' => 'Akun Warga',
             'email' => uniqid('warga-', true) . '@example.test',
             'phone' => $phone,
@@ -759,7 +759,7 @@ class PublicApplicationApiTest extends TestCase
         string $reporterPhone,
         ?string $ticket = null
     ): Application {
-        return Application::create([
+        return Application::query()->forceCreate([
             'ticket_number' => $ticket ?? 'SPJ-' . now()->format('Y') . '-' . str_pad((string) random_int(3000, 9000), 4, '0', STR_PAD_LEFT),
             'beneficiary_id' => $beneficiary->id,
             'hamlet_id' => $beneficiary->hamlet_id,

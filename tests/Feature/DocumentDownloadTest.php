@@ -182,7 +182,7 @@ class DocumentDownloadTest extends TestCase
             'address' => 'Alamat rumah',
         ]);
 
-        return Application::create([
+        return Application::query()->forceCreate([
             'ticket_number' => 'SPJ-2026-' . uniqid(),
             'beneficiary_id' => $beneficiary->id,
             'hamlet_id' => $hamlet->id,
@@ -214,7 +214,7 @@ class DocumentDownloadTest extends TestCase
 
     private function makeUser(string $role, ?int $hamletId = null): User
     {
-        return User::create([
+        return User::query()->forceCreate([
             'name' => ucfirst($role) . ' Contoh',
             'email' => uniqid($role . '-') . '@example.test',
             'phone' => '0812' . random_int(10000000, 99999999),

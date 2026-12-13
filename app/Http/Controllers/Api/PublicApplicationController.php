@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Requests\Api\SubmitPublicApplicationRequest;
 use App\Http\Resources\PublicApplicationResource;
 use App\Http\Resources\WargaNotificationResource;
+use App\Http\Resources\AuthenticatedUserResource;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
 use App\Services\HamletLocationService;
@@ -13,6 +14,7 @@ use App\Services\PublicApplicationService;
 use App\Models\Application;
 use App\Models\DocumentRequirement;
 use App\Models\Notification;
+use App\Models\AuditLog;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
@@ -270,13 +272,16 @@ class PublicApplicationController extends Controller
         $user = $request->user();
         $pengaduanNumber = 'PDU-' . strtoupper(substr($validated['type'], 0, 3)) . '-' . date('Ymd') . '-' . rand(1000, 9999);
 
-        \App\Models\AuditLog::create([
+        AuditLog::create([
             'user_id'     => $user->id,
             'actor_name'  => $user->name,
             'action'      => 'PENGADUAN_SUBMITTED',
             'entity_type' => 'Pengaduan',
             'entity_id'   => null,
-            'new_values'  => array_merge($validated, ['pengaduan_number' => $pengaduanNumber]),
+            'new_values'  => [
+                'type' => $validated['type'],
+                'outcome' => 'accepted',
+            ],
             'ip_address'  => $request->ip(),
             'user_agent'  => $request->userAgent(),
         ]);
@@ -339,7 +344,8 @@ class PublicApplicationController extends Controller
         return response()->json([
             'success' => true,
             'message' => 'Profil berhasil diperbarui di server.',
-            'data' => $user->load('hamlet'),
+            'data' => (new AuthenticatedUserResource($user->load('hamlet:id,name,code')))
+                ->resolve($request),
         ]);
     }
 }

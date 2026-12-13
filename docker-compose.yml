@@ -24,11 +24,11 @@ services:
       DB_PORT: "${DB_PORT:-3306}"
       DB_DATABASE: "${DB_DATABASE:-sapa_jarak}"
       DB_USERNAME: "${DB_USERNAME:-sapa_user}"
-      DB_PASSWORD: "${DB_PASSWORD:-sapa_secret}"
+      DB_PASSWORD: "${DB_PASSWORD:?Set a strong DB_PASSWORD in your .env file}"
       
       # Startup Migrations & Seeding
       AUTORUN_MIGRATIONS: "${AUTORUN_MIGRATIONS:-true}"
-      AUTORUN_SEED: "${AUTORUN_SEED:-true}"
+      AUTORUN_SEED: "${AUTORUN_SEED:-false}"
       OPTIMIZE_LARAVEL: "${OPTIMIZE_LARAVEL:-false}"
       
       # Session, Cache, & Logs
@@ -103,8 +103,8 @@ services:
     environment:
       MYSQL_DATABASE: "${DB_DATABASE:-sapa_jarak}"
       MYSQL_USER: "${DB_USERNAME:-sapa_user}"
-      MYSQL_PASSWORD: "${DB_PASSWORD:-sapa_secret}"
-      MYSQL_ROOT_PASSWORD: "${DB_ROOT_PASSWORD:-root_secret}"
+      MYSQL_PASSWORD: "${DB_PASSWORD:?Set a strong DB_PASSWORD in your .env file}"
+      MYSQL_ROOT_PASSWORD: "${DB_ROOT_PASSWORD:?Set a strong DB_ROOT_PASSWORD in your .env file}"
     volumes:
       - sapa_db_data:/var/lib/mysql
     ports:
@@ -112,7 +112,7 @@ services:
     networks:
       - sapa_network
     healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p$${MYSQL_ROOT_PASSWORD:-root_secret}"]
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -u root -p$${MYSQL_ROOT_PASSWORD}"]
       interval: 10s
       timeout: 5s
       retries: 6

@@ -404,6 +404,24 @@ class DesaController extends Controller
         ])->all();
 
         if (($validated['format'] ?? 'json') === 'csv') {
+            $actor = $request->user();
+            AuditLog::create([
+                'user_id' => $actor->id,
+                'actor_name' => $actor->name,
+                'action' => 'DESA_RECAP_EXPORTED',
+                'entity_type' => Application::class,
+                'new_values' => [
+                    'filters' => array_filter([
+                        'date_from' => $validated['date_from'] ?? null,
+                        'date_to' => $validated['date_to'] ?? null,
+                        'format' => 'csv',
+                    ], fn ($value) => $value !== null),
+                    'row_count' => count($rows),
+                ],
+                'ip_address' => $request->ip(),
+                'user_agent' => $request->userAgent(),
+            ]);
+
             return response()->streamDownload(function () use ($rows): void {
                 $output = fopen('php://output', 'wb');
                 fputcsv($output, ['hamlet_id', 'dusun', 'jenis_bantuan', 'status', 'jumlah']);
@@ -432,6 +450,39 @@ class DesaController extends Controller
     {
         $filters = $request->only(['hamlet_id', 'assistance_type', 'status', 'year', 'delimiter']);
         $format = $request->input('format', 'csv');
+        $query = Application::query();
+        if (!empty($filters['hamlet_id'])) {
+            $query->where('hamlet_id', $filters['hamlet_id']);
+        }
+        if (!empty($filters['assistance_type'])) {
+            $query->where('assistance_type', $filters['assistance_type']);
+        }
+        if (!empty($filters['status'])) {
+            $query->where('status', $filters['status']);
+        }
+        if (!empty($filters['year'])) {
+            $query->whereYear('submitted_at', $filters['year']);
+        }
+        $actor = $request->user();
+        AuditLog::create([
+            'user_id' => $actor->id,
+            'actor_name' => $actor->name,
+            'action' => 'DESA_BENEFICIARIES_EXPORTED',
+            'entity_type' => Application::class,
+            'old_values' => null,
+            'new_values' => [
+                'filters' => array_filter([
+                    'hamlet_id' => $filters['hamlet_id'] ?? null,
+                    'assistance_type' => $filters['assistance_type'] ?? null,
+                    'status' => $filters['status'] ?? null,
+                    'year' => $filters['year'] ?? null,
+                    'format' => $format,
+                ], fn ($value) => $value !== null),
+                'row_count' => $query->count(),
+            ],
+            'ip_address' => $request->ip(),
+            'user_agent' => $request->userAgent(),
+        ]);
 
         return $exportService->exportBeneficiaries($filters, $format);
     }

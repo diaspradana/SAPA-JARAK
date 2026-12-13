@@ -519,7 +519,7 @@ class ApplicationForwardingApiTest extends TestCase
         static $counter = 0;
         $counter++;
 
-        return User::create([
+        return User::query()->forceCreate([
             'name' => ucfirst($role) . ' Penerusan',
             'email' => "{$role}-forward{$counter}@example.test",
             'phone' => '08123456' . str_pad((string) $counter, 4, '0', STR_PAD_LEFT),
@@ -533,7 +533,7 @@ class ApplicationForwardingApiTest extends TestCase
     {
         static $counter = 0;
         $counter++;
-        $application = Application::create([
+        $application = Application::query()->forceCreate([
             'ticket_number' => 'SPJ-' . now()->format('Y') . '-' . str_pad((string) $counter, 4, '0', STR_PAD_LEFT),
             'beneficiary_id' => $this->beneficiary->id,
             'hamlet_id' => $this->hamlet->id,

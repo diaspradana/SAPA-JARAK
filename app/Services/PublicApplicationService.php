@@ -115,7 +115,7 @@ class PublicApplicationService
         } catch (Throwable $exception) {
             Log::error('Pengajuan tersimpan, tetapi notifikasi WhatsApp gagal dibuat.', [
                 'application_id' => $application->id,
-                'exception' => $exception->getMessage(),
+                'exception_class' => $exception::class,
             ]);
         }
 
@@ -202,8 +202,7 @@ class PublicApplicationService
             } catch (Throwable $exception) {
                 Log::critical('Gagal membersihkan berkas privat setelah transaksi pengajuan dibatalkan.', [
                     'document_id' => $document->id,
-                    'file_path' => $document->file_path,
-                    'exception' => $exception->getMessage(),
+                    'exception_class' => $exception::class,
                 ]);
             }
         }

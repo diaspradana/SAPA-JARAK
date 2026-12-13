@@ -24,7 +24,6 @@ class Application extends Model
         'reporter_phone',
         'reporter_relationship',
         'assistance_type',
-        'status',
         'description',
         'needs_description',
         'assistance_details',

@@ -7,12 +7,10 @@ use App\Models\Notification;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use Throwable;
 
 class WhatsAppNotificationService
 {
-    /**
-     * Send OTP Verification WhatsApp Message.
-     */
     public function sendOtp(string $phone, string $otpCode, ?string $recipientName = null): Notification
     {
         $key = (string) config('app.key');
@@ -20,10 +18,8 @@ class WhatsAppNotificationService
             throw new \RuntimeException('APP_KEY harus dikonfigurasi untuk menyimpan hash OTP.');
         }
 
-        $message = "*SAPA-JARAK — PEMERINTAH DESA JARAK*\n\n"
-                 . "Kode verifikasi (OTP) pengajuan bantuan Anda:\n"
-                 . "*{$otpCode}*\n\n"
-                 . "Gunakan kode ini untuk menyelesaikan permohonan. Kode berlaku selama 10 menit. Jangan berikan kode ini kepada orang lain.";
+        $message = "*SAPA-JARAK*\n"
+            . "Kode verifikasi OTP Anda: *{$otpCode}*. Berlaku 10 menit. Jangan bagikan kode ini.";
 
         return $this->dispatchMessage(
             $phone,
@@ -38,61 +34,74 @@ class WhatsAppNotificationService
 
     public function notifyApplicationReceived(Application $application): Notification
     {
-        $name = $application->reporter_name ?? 'Warga';
-        $type = $application->assistance_type?->label() ?? 'Bantuan';
-        $message = "*SAPA-JARAK — PENGAJUAN DITERIMA*\n\n"
-                 . "Yth. Bpk/Ibu *{$name}*, pengajuan {$type} Anda telah diterima.\n"
-                 . "Nomor tiket: *{$application->ticket_number}*.\n"
-                 . "Simpan nomor tiket untuk melihat status pengajuan.";
+        return $this->notifyApplicationEvent(
+            $application,
+            'APPLICATION_RECEIVED',
+            "Pengajuan {$this->assistanceLabel($application)} dengan nomor tiket *{$application->ticket_number}* telah diterima."
+        );
+    }
+
+    public function notifyApplicationReturned(Application $application): Notification
+    {
+        return $this->notifyApplicationEvent(
+            $application,
+            'APPLICATION_RETURNED',
+            "Pengajuan {$this->assistanceLabel($application)} dengan nomor tiket *{$application->ticket_number}* perlu dilengkapi."
+        );
+    }
+
+    public function notifyApplicationRejected(Application $application): Notification
+    {
+        return $this->notifyApplicationEvent(
+            $application,
+            'APPLICATION_REJECTED',
+            "Pengajuan {$this->assistanceLabel($application)} dengan nomor tiket *{$application->ticket_number}* ditolak."
+        );
+    }
+
+    public function notifyApplicationVerified(Application $application): Notification
+    {
+        return $this->notifyApplicationEvent(
+            $application,
+            'APPLICATION_VERIFIED',
+            "Pengajuan {$this->assistanceLabel($application)} dengan nomor tiket *{$application->ticket_number}* telah diverifikasi Pemerintah Desa."
+        );
+    }
+
+    public function notifyApplicationForwarded(Application $application, string $agencyName): Notification
+    {
+        $agencyName = trim(strip_tags($agencyName));
+        $agencyName = mb_substr($agencyName, 0, 100);
+
+        return $this->notifyApplicationEvent(
+            $application,
+            'APPLICATION_FORWARDED',
+            "Pengajuan {$this->assistanceLabel($application)} dengan nomor tiket *{$application->ticket_number}* diteruskan ke dinas {$agencyName}."
+        );
+    }
+
+    private function notifyApplicationEvent(
+        Application $application,
+        string $eventType,
+        string $message
+    ): Notification {
+        $phone = (string) ($application->reporter_phone ?? $application->beneficiary?->phone ?? '');
 
         return $this->dispatchMessage(
-            (string) $application->reporter_phone,
-            $name,
-            'APPLICATION_RECEIVED',
-            $message,
+            $phone,
+            null,
+            $eventType,
+            "*SAPA-JARAK*\n{$message}",
             $application->id
         );
     }
 
-    /**
-     * Send status update notification.
-     */
-    public function notifyStatusChange(Application $application, string $newStatus, ?string $customNotes = null): Notification
+    private function assistanceLabel(Application $application): string
     {
-        $phone = $application->reporter_phone ?? ($application->beneficiary->phone ?? '081234567890');
-        $name = $application->reporter_name ?? $application->beneficiary->name;
-        $ticket = $application->ticket_number;
-        $type = $application->assistance_type?->label() ?? 'Bantuan';
-
-        $statusText = match ($newStatus) {
-            'SUBMITTED' => 'Pengajuan diterima',
-            'SURVEYED' => 'Survei lapangan selesai',
-            'NEEDS_COMPLETION' => 'Memerlukan kelengkapan',
-            'VERIFIED' => 'Terverifikasi oleh Pemerintah Desa',
-            'FORWARDED' => 'Diteruskan ke dinas',
-            'REJECTED' => 'Pengajuan ditolak',
-            default => $newStatus,
-        };
-
-        $message = "*SAPA-JARAK — UPDATE STATUS PENGAJUAN*\n\n"
-                 . "Yth. Bpk/Ibu *{$name}*,\n"
-                 . "Pengajuan *{$type}* Anda dengan tiket:\n"
-                 . "*{$ticket}*\n\n"
-                 . "Status Saat Ini: *{$statusText}*\n";
-
-        if (!empty($customNotes)) {
-            $message .= "Catatan Petugas: {$customNotes}\n";
-        }
-
-        $message .= "\nLacak perkembangan real-time di website SAPA-JARAK: " . config('app.url') . "/lacak";
-
-        return $this->dispatchMessage($phone, $name, 'STATUS_CHANGED', $message, $application->id);
+        return $application->assistance_type?->label() ?? 'Bantuan';
     }
 
-    /**
-     * Internal dispatcher supporting simulation mode or external gateway API.
-     */
-    protected function dispatchMessage(
+    private function dispatchMessage(
         string $phone,
         ?string $name,
         string $eventType,
@@ -100,11 +109,11 @@ class WhatsAppNotificationService
         ?int $applicationId = null,
         ?string $otpCodeHash = null,
         ?string $storedMessage = null
-    ): Notification
-    {
+    ): Notification {
         $simulation = (bool) config('services.whatsapp.simulation', false);
         $status = 'FAILED';
         $sentAt = null;
+        $failureReason = null;
 
         if ($simulation && app()->environment('production')) {
             throw new \LogicException('Mode simulasi WhatsApp tidak boleh aktif di production.');
@@ -112,11 +121,14 @@ class WhatsAppNotificationService
 
         if ($simulation) {
             $status = 'QUEUED';
+        } elseif (trim((string) $phone) === '') {
+            $failureReason = 'invalid_number';
         } else {
             $token = trim((string) config('services.whatsapp.token', ''));
             $url = trim((string) config('services.whatsapp.url', ''));
+
             if ($token === '' || $url === '') {
-                Log::error('WhatsApp gateway URL or API token is not configured.');
+                $failureReason = 'gateway_not_configured';
             } else {
                 try {
                     $response = Http::asMultipart()
@@ -134,14 +146,20 @@ class WhatsAppNotificationService
                         $status = 'SENT';
                         $sentAt = now();
                     } else {
-                        Log::warning('WhatsApp gateway rejected the message.', [
+                        $failureReason = 'gateway_rejected';
+                        Log::warning('WhatsApp gateway rejected a message.', [
                             'http_status' => $response->status(),
-                            'provider_accepted' => $response->json('status'),
                         ]);
                     }
                 } catch (ConnectionException $exception) {
-                    Log::error('WhatsApp gateway connection failed.', [
-                        'exception' => $exception->getMessage(),
+                    $failureReason = 'timeout';
+                    Log::warning('WhatsApp gateway connection failed.', [
+                        'exception_class' => $exception::class,
+                    ]);
+                } catch (Throwable $exception) {
+                    $failureReason = 'gateway_error';
+                    Log::warning('WhatsApp gateway request failed.', [
+                        'exception_class' => $exception::class,
                     ]);
                 }
             }
@@ -155,6 +173,7 @@ class WhatsAppNotificationService
             'event_type' => $eventType,
             'message' => $storedMessage ?? $message,
             'status' => $status,
+            'failure_reason' => $failureReason,
             'otp_code' => $otpCodeHash,
             'otp_expires_at' => $otpCodeHash ? now()->addMinutes(10) : null,
             'sent_at' => $sentAt,

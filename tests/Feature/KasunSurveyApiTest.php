@@ -438,7 +438,7 @@ class KasunSurveyApiTest extends TestCase
 
     private function makeUser(string $role, Hamlet $hamlet): User
     {
-        return User::create([
+        return User::query()->forceCreate([
             'name' => 'Pengguna ' . $role,
             'email' => $role . '-' . uniqid() . '@example.test',
             'phone' => '0812' . str_pad((string) ++$this->sequence, 8, '0', STR_PAD_LEFT),
@@ -471,7 +471,7 @@ class KasunSurveyApiTest extends TestCase
     ): Application {
         $beneficiary ??= $this->makeBeneficiary($hamlet);
 
-        return Application::create(array_replace([
+        return Application::query()->forceCreate(array_replace([
             'ticket_number' => 'KASUN-' . $hamlet->code . '-' . uniqid(),
             'beneficiary_id' => $beneficiary->id,
             'hamlet_id' => $hamlet->id,

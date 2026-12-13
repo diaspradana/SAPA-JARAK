@@ -72,7 +72,7 @@ class ApplicationService
                 ]);
 
             $ticket = $this->generateTicketNumber();
-            $application = Application::create([
+            $application = Application::query()->forceCreate([
                 'ticket_number' => $ticket,
                 'beneficiary_id' => $beneficiary->id,
                 'hamlet_id' => $hamlet->id,
@@ -93,7 +93,7 @@ class ApplicationService
 
             AuditLog::create([
                 'application_id' => $application->id,
-                'actor_name' => $application->reporter_name,
+                'actor_name' => 'Warga',
                 'action' => 'SUBMITTED',
                 'entity_type' => Application::class,
                 'entity_id' => $application->id,

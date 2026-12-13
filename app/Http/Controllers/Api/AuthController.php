@@ -2,21 +2,24 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Exceptions\InvalidStaffInvitationException;
 use App\Http\Controllers\Controller;
-use Illuminate\Http\Request;
+use App\Http\Requests\Api\StaffRegistrationRequest;
+use App\Http\Resources\AuthenticatedUserResource;
+use App\Models\AuditLog;
 use App\Models\User;
 use App\Services\AdminInvitationCodeService;
 use App\Services\HamletLocationService;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
-use Illuminate\Validation\ValidationException;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
+use Laravel\Sanctum\PersonalAccessToken;
 
 class AuthController extends Controller
 {
-    /**
-     * Check whether administrator registration requires an invitation code.
-     */
     public function adminRegistrationStatus(AdminInvitationCodeService $invitationCodes)
     {
         $hasExistingAdmin = $invitationCodes->hasExistingAdmin();
@@ -25,19 +28,14 @@ class AuthController extends Controller
             'success' => true,
             'data' => [
                 'has_existing_admin' => $hasExistingAdmin,
-                'requires_invitation_code' => $hasExistingAdmin,
+                'requires_invitation_code' => true,
+                'bootstrap_admin_available' => !$hasExistingAdmin,
             ],
         ]);
     }
 
-    /**
-     * Public registration is limited to warga and invited village administrators.
-     */
-    public function register(
-        Request $request,
-        HamletLocationService $locations,
-        AdminInvitationCodeService $invitationCodes
-    ) {
+    public function register(Request $request, HamletLocationService $locations)
+    {
         $request->merge([
             'phone' => is_string($request->input('phone')) ? trim($request->input('phone')) : $request->input('phone'),
             'email' => is_string($request->input('email')) && trim($request->input('email')) !== ''
@@ -45,177 +43,193 @@ class AuthController extends Controller
                 : null,
         ]);
 
-        $isAdmin = $request->input('account_type') === 'admin_desa';
-        $hasExistingAdmin = $invitationCodes->hasExistingAdmin();
         $hamletId = filter_var($request->input('hamlet_id'), FILTER_VALIDATE_INT) ?: null;
         $hamletOptions = $locations->options()->first(
             fn (array $option) => (int) $option['id'] === $hamletId
         );
-
         $validated = $request->validate([
-            'name' => 'required|string|max:255',
-            'phone' => 'required|string|max:30|unique:users,phone',
-            'email' => 'nullable|email|max:255|unique:users,email',
-            'password' => 'required|string|min:6',
-            'account_type' => 'nullable|string|in:warga,admin_desa',
-            'auth_code' => [
-                'nullable',
-                Rule::requiredIf(fn () => $isAdmin && $hasExistingAdmin),
-                'string',
-                'max:100',
-            ],
+            'name' => ['required', 'string', 'max:255'],
+            'phone' => ['required', 'string', 'max:30', 'unique:users,phone'],
+            'email' => ['nullable', 'email', 'max:191', 'unique:users,email'],
+            'password' => ['required', 'string', 'min:8'],
             'hamlet_id' => [
-                $isAdmin ? 'nullable' : 'required',
+                'required',
                 'integer',
                 Rule::exists('hamlets', 'id')->where('status', 'active'),
             ],
-            'nik' => 'required_unless:account_type,admin_desa|nullable|string|digits:16|unique:users,nik',
-            'kk_number' => 'required_unless:account_type,admin_desa|nullable|string|digits:16',
-            'rt' => [
-                $isAdmin ? 'nullable' : 'required',
-                'string',
-                'max:5',
-                Rule::in($hamletOptions['rt_values'] ?? []),
-            ],
-            'rw' => [
-                $isAdmin ? 'nullable' : 'required',
-                'string',
-                'max:5',
-                Rule::in($hamletOptions['rw_values'] ?? []),
-            ],
-            'address' => 'required_unless:account_type,admin_desa|nullable|string|max:255',
+            'nik' => ['required', 'string', 'digits:16', 'unique:users,nik'],
+            'kk_number' => ['required', 'string', 'digits:16'],
+            'rt' => ['required', 'string', 'max:5', Rule::in($hamletOptions['rt_values'] ?? [])],
+            'rw' => ['required', 'string', 'max:5', Rule::in($hamletOptions['rw_values'] ?? [])],
+            'address' => ['required', 'string', 'max:255'],
+            'device_name' => ['sometimes', 'string', 'max:100'],
         ], [
             'name.required' => 'Nama lengkap wajib diisi.',
             'phone.required' => 'Nomor WhatsApp wajib diisi.',
-            'phone.unique' => 'Nomor WhatsApp sudah terdaftar. Gunakan nomor lain atau silakan masuk.',
-            'email.email' => 'Format email tidak valid.',
-            'email.unique' => 'Email sudah terdaftar. Gunakan email lain atau silakan masuk.',
-            'password.required' => 'Kata sandi wajib diisi.',
-            'password.min' => 'Kata sandi minimal 6 karakter.',
-            'auth_code.required' => 'Kode undangan administrator wajib diisi.',
+            'phone.unique' => 'Nomor WhatsApp sudah terdaftar.',
+            'password.min' => 'Kata sandi minimal 8 karakter.',
             'hamlet_id.required' => 'Dusun wajib dipilih.',
-            'nik.required_unless' => 'NIK wajib diisi.',
             'nik.digits' => 'NIK harus tepat 16 digit angka.',
-            'nik.unique' => 'NIK sudah terdaftar pada akun lain.',
-            'kk_number.required_unless' => 'Nomor KK wajib diisi.',
             'kk_number.digits' => 'Nomor KK harus tepat 16 digit angka.',
-            'rt.required' => 'RT wajib dipilih.',
-            'rw.required' => 'RW wajib dipilih.',
-            'address.required_unless' => 'Alamat lengkap wajib diisi.',
         ]);
-
-        $accountType = $validated['account_type'] ?? 'warga';
-        $role = 'public';
 
         $email = $validated['email'] ?? null;
         if (!$email) {
             $sanitizedPhone = preg_replace('/[^0-9]/', '', $validated['phone']);
-            $prefix = $accountType === 'admin_desa' ? 'admin' : 'warga';
-            $email = "{$prefix}.{$sanitizedPhone}@jarak-kediri.desa.id";
+            $email = "warga.{$sanitizedPhone}@jarak-kediri.desa.id";
         }
 
-        $user = DB::transaction(function () use (
-            $accountType,
-            $validated,
-            $email,
-            $invitationCodes,
-            &$role
-        ) {
-            if ($accountType === 'admin_desa') {
-                $adminExistsNow = User::where('role', 'admin')->lockForUpdate()->exists();
-                if ($adminExistsNow) {
-                    $inputCode = strtoupper(trim($validated['auth_code'] ?? ''));
-                    $registrationCode = $invitationCodes->getActiveCode();
-                    if ($registrationCode === '' || !hash_equals(strtoupper($registrationCode), $inputCode)) {
-                        abort(response()->json([
-                            'success' => false,
-                            'message' => 'Kode undangan Admin Desa tidak valid atau belum dikonfigurasi.',
-                            'errors' => ['auth_code' => ['Kode otorisasi tidak sesuai.']]
-                        ], 403));
-                    }
-                }
-                $role = 'admin';
-            }
+        $user = $this->createUser([
+            'name' => $validated['name'],
+            'email' => $email,
+            'phone' => $validated['phone'],
+            'password' => Hash::make($validated['password']),
+            'hamlet_id' => $validated['hamlet_id'],
+            'nik' => $validated['nik'],
+            'kk_number' => $validated['kk_number'],
+            'rt' => $validated['rt'],
+            'rw' => $validated['rw'],
+            'address' => $validated['address'],
+        ], 'public', 'active');
 
-            $created = User::create([
-                'name' => $validated['name'],
-                'email' => $email,
-                'phone' => $validated['phone'],
-                'password' => Hash::make($validated['password']),
-                'role' => $role,
-                'hamlet_id' => $validated['hamlet_id'] ?? null,
-                'status' => 'active',
-                'nik' => $validated['nik'] ?? null,
-                'kk_number' => $validated['kk_number'] ?? null,
-                'rt' => $validated['rt'] ?? null,
-                'rw' => $validated['rw'] ?? null,
-                'address' => $validated['address'] ?? null,
-            ]);
-
-            if ($accountType === 'admin_desa') {
-                $invitationCodes->ensureCodeAfterFirstAdmin();
-            }
-
-            return $created;
-        });
-
-        $deviceName = $request->input('device_name', $accountType === 'admin_desa' ? 'sapa-jarak-admin' : 'sapa-jarak-citizen');
-        $token = $user->createToken($deviceName, ["role:{$role}", "*"])->plainTextToken;
+        $token = $this->issueToken(
+            $user,
+            $validated['device_name'] ?? 'sapa-jarak-citizen'
+        );
 
         return response()->json([
             'success' => true,
-            'message' => $accountType === 'admin_desa'
-                ? "Registrasi Admin Desa berhasil! Selamat datang, {$user->name}."
-                : "Pendaftaran berhasil! Selamat datang, {$user->name}.",
+            'message' => "Pendaftaran berhasil. Selamat datang, {$user->name}.",
             'data' => [
                 'token_type' => 'Bearer',
                 'access_token' => $token,
-                'user' => $user->load('hamlet'),
+                'user' => (new AuthenticatedUserResource($user))->resolve($request),
             ],
         ], 201);
     }
 
-    /**
-     * Formal authentication endpoint (Sanctum Token Issuance) with email or phone.
-     */
+    public function registerStaff(
+        StaffRegistrationRequest $request,
+        AdminInvitationCodeService $invitationCodes
+    ) {
+        $validated = $request->validated();
+        $role = (string) $validated['role'];
+        $identity = strtolower(trim($validated['email'] ?? $validated['phone']));
+        $key = $this->staffFailureKey($request, $identity);
+
+        if (RateLimiter::tooManyAttempts($key, 10)) {
+            $this->recordStaffRegistrationAttempt($request, $role, 'BLOCKED');
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Pendaftaran petugas tidak dapat diproses saat ini.',
+            ], 429);
+        }
+
+        try {
+            [$user, $isBootstrap] = DB::transaction(function () use ($validated, $role, $invitationCodes, $request): array {
+                $invitation = (string) ($validated['invitation_code'] ?? '');
+                if (!$invitationCodes->consume($invitation, $role)) {
+                    throw new InvalidStaffInvitationException();
+                }
+
+                $hasExistingAdmin = $invitationCodes->hasExistingAdmin();
+                $status = $hasExistingAdmin ? 'inactive' : 'active';
+                $user = $this->createUser([
+                    'name' => $validated['name'],
+                    'email' => $validated['email'] ?? null,
+                    'phone' => $validated['phone'],
+                    'password' => Hash::make($validated['password']),
+                    'hamlet_id' => $validated['hamlet_id'] ?? null,
+                ], $role, $status);
+
+                AuditLog::create([
+                    'user_id' => $user->id,
+                    'actor_name' => 'Pendaftaran petugas',
+                    'action' => 'STAFF_REGISTRATION_SUCCEEDED',
+                    'entity_type' => User::class,
+                    'entity_id' => $user->id,
+                    'new_values' => [
+                        'role' => $role,
+                        'status' => $status,
+                    ],
+                    'ip_address' => $request->ip(),
+                    'user_agent' => $request->userAgent(),
+                ]);
+
+                return [$user, !$hasExistingAdmin];
+            });
+        } catch (InvalidStaffInvitationException) {
+            RateLimiter::hit($key, 86400);
+            $this->recordStaffRegistrationAttempt($request, $role, 'FAILED');
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Kode undangan tidak valid.',
+            ], 422);
+        }
+
+        if (!$isBootstrap) {
+            return response()->json([
+                'success' => true,
+                'message' => 'Pendaftaran diterima dan menunggu aktivasi administrator.',
+                'data' => [
+                    'user' => (new AuthenticatedUserResource($user))->resolve($request),
+                    'status' => 'inactive',
+                ],
+            ], 201);
+        }
+
+        $token = $this->issueToken($user, 'sapa-jarak-admin-bootstrap');
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Akun administrator pertama berhasil dibuat.',
+            'data' => [
+                'token_type' => 'Bearer',
+                'access_token' => $token,
+                'user' => (new AuthenticatedUserResource($user))->resolve($request),
+            ],
+        ], 201);
+    }
+
     public function login(Request $request)
     {
         $validated = $request->validate([
-            'login' => 'nullable|string',
-            'email' => 'nullable|string',
-            'password' => 'required|string',
-            'device_name' => 'nullable|string',
+            'login' => ['nullable', 'string', 'max:255'],
+            'email' => ['nullable', 'string', 'max:255'],
+            'password' => ['required', 'string'],
+            'device_name' => ['nullable', 'string', 'max:100'],
         ]);
 
         $loginIdentifier = trim($validated['login'] ?? $validated['email'] ?? '');
         $sanitizedPhone = preg_replace('/[^0-9]/', '', $loginIdentifier);
 
-        $user = User::where('email', $loginIdentifier)
+        $user = User::query()
+            ->where('email', $loginIdentifier)
             ->orWhere('phone', $loginIdentifier)
-            ->when(!empty($sanitizedPhone), function ($query) use ($sanitizedPhone) {
-                return $query->orWhere('phone', $sanitizedPhone);
-            })
+            ->when($sanitizedPhone !== '', fn ($query) => $query->orWhere('phone', $sanitizedPhone))
             ->first();
 
         if (!$user || !Hash::check($validated['password'], $user->password)) {
             return response()->json([
                 'success' => false,
-                'message' => 'Kombinasi email/no HP dan kata sandi tidak cocok.',
-                'errors' => [
-                    'login' => ['Kredensial yang Anda masukkan salah.']
-                ]
+                'message' => 'Kombinasi identitas dan kata sandi tidak cocok.',
+                'errors' => ['login' => ['Kredensial tidak valid.']],
             ], 401);
         }
 
-        if ($user->status && $user->status !== 'active') {
+        if ($user->status !== 'active') {
             return response()->json([
                 'success' => false,
-                'message' => 'Akun aparatur desa telah dinonaktifkan oleh administrator.',
+                'message' => 'Akun belum aktif.',
             ], 403);
         }
 
-        $deviceName = $validated['device_name'] ?? 'sapa-jarak-client';
-        $token = $user->createToken($deviceName, ["role:{$user->role}", "*"])->plainTextToken;
+        $token = $this->issueToken(
+            $user,
+            $validated['device_name'] ?? 'sapa-jarak-client'
+        );
 
         return response()->json([
             'success' => true,
@@ -223,40 +237,49 @@ class AuthController extends Controller
             'data' => [
                 'token_type' => 'Bearer',
                 'access_token' => $token,
-                'user' => $user->load('hamlet'),
+                'user' => (new AuthenticatedUserResource($user))->resolve($request),
             ],
-        ], 200);
+        ]);
     }
 
-    /**
-     * Get authenticated user profile.
-     */
     public function me(Request $request)
     {
         return response()->json([
             'success' => true,
-            'data' => $request->user()->load('hamlet'),
+            'data' => (new AuthenticatedUserResource($request->user()))->resolve($request),
         ]);
     }
 
-    /**
-     * Revoke current access token (Logout).
-     */
     public function logout(Request $request)
     {
-        $request->user()->currentAccessToken()->delete();
+        $token = $request->user()->currentAccessToken();
+        if ($token instanceof PersonalAccessToken) {
+            $token->delete();
+        }
 
         return response()->json([
             'success' => true,
-            'message' => 'Sesi autentikasi berhasil diakhiri (logout berhasil).',
+            'message' => 'Sesi autentikasi berhasil diakhiri.',
+        ]);
+    }
+
+    public function logoutAll(Request $request)
+    {
+        $request->user()->tokens()->delete();
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Semua token akses telah dicabut.',
         ]);
     }
 
     public function updatePassword(Request $request)
     {
         $validated = $request->validate([
-            'current_password' => 'required|string',
-            'new_password' => 'required|string|min:6|confirmed',
+            'current_password' => ['required', 'string'],
+            'new_password' => ['required', 'string', 'min:8', 'confirmed'],
+        ], [
+            'new_password.min' => 'Kata sandi minimal 8 karakter.',
         ]);
 
         $user = $request->user();
@@ -269,17 +292,22 @@ class AuthController extends Controller
         $user->password = Hash::make($validated['new_password']);
         $user->save();
 
+        $currentToken = $user->currentAccessToken();
+        if ($currentToken instanceof PersonalAccessToken) {
+            $user->tokens()->whereKeyNot($currentToken->id)->delete();
+        } else {
+            $user->tokens()->delete();
+        }
+
         return response()->json([
             'success' => true,
-            'message' => 'Kata sandi berhasil diperbarui di server.',
+            'message' => 'Kata sandi diperbarui dan token lain telah dicabut.',
         ]);
     }
 
     public function demoAccounts()
     {
-        if (!app()->environment(['local', 'testing'])) {
-            return response()->json(['success' => true, 'data' => []]);
-        }
+        abort_unless(app()->environment(['local', 'testing']), 404);
 
         return response()->json([
             'success' => true,
@@ -306,14 +334,14 @@ class AuthController extends Controller
                     'phone' => $user->phone,
                     'role' => $user->role,
                     'position' => [
-                        'admin' => 'Admin Desa',
+                        'admin' => 'Pemerintah Desa',
                         'kasun' => 'Kepala Dusun',
                         'public' => 'Warga / Pelapor',
                     ][$user->role] ?? 'Petugas Desa',
                     'role_label' => $user->role === 'kasun'
                         ? "Kasun {$user->hamlet?->name}"
                         : ([
-                            'admin' => 'Admin Desa',
+                            'admin' => 'Pemerintah Desa',
                             'public' => 'Warga / Pelapor',
                         ][$user->role] ?? 'Petugas Desa'),
                     'hamlet_name' => $user->hamlet?->name,
@@ -323,6 +351,58 @@ class AuthController extends Controller
                         ->map(fn (string $part) => mb_strtoupper(mb_substr($part, 0, 1)))
                         ->implode(''),
                 ]),
+        ]);
+    }
+
+    private function createUser(array $attributes, string $role, string $status): User
+    {
+        $user = new User();
+        $user->fill($attributes);
+        $user->forceFill([
+            'role' => $role,
+            'status' => $status,
+        ]);
+        $user->save();
+
+        return $user;
+    }
+
+    private function issueToken(User $user, string $deviceName): string
+    {
+        $issued = $user->createToken(
+            $deviceName,
+            ["role:{$user->role}", '*']
+        );
+        $issued->accessToken->forceFill([
+            'expires_at' => now()->addHours($user->role === 'public' ? 168 : 12),
+        ])->save();
+
+        return $issued->plainTextToken;
+    }
+
+    private function staffFailureKey(Request $request, string $identity): string
+    {
+        $key = (string) config('app.key');
+        $identityHash = hash_hmac('sha256', $identity, $key);
+
+        return 'staff-registration-fail:' . $request->ip() . ':' . $identityHash;
+    }
+
+    private function recordStaffRegistrationAttempt(
+        Request $request,
+        string $role,
+        string $outcome
+    ): void {
+        AuditLog::create([
+            'actor_name' => 'Pendaftaran petugas',
+            'action' => 'STAFF_REGISTRATION_' . $outcome,
+            'entity_type' => User::class,
+            'new_values' => [
+                'requested_role' => in_array($role, ['admin', 'kasun'], true) ? $role : 'invalid',
+                'outcome' => $outcome,
+            ],
+            'ip_address' => $request->ip(),
+            'user_agent' => $request->userAgent(),
         ]);
     }
 }

@@ -3,6 +3,11 @@
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Auth\AuthenticationException;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -12,22 +17,76 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware) {
-        $middleware->trustProxies(at: '*');
+        $trustedProxies = config('app.trusted_proxies');
+        if ($trustedProxies !== []) {
+            $middleware->trustProxies(at: $trustedProxies);
+        }
         $middleware->validateCsrfTokens(except: [
             'api/*',
         ]);
         $middleware->redirectGuestsTo(fn (\Illuminate\Http\Request $request) => $request->is('api/*') ? null : '/');
         $middleware->alias([
             'role' => \App\Http\Middleware\CheckUserRole::class,
+            'token.lifetime' => \App\Http\Middleware\EnsureRoleTokenLifetime::class,
         ]);
+        $middleware->append(\App\Http\Middleware\SecurityHeaders::class);
     })
     ->withExceptions(function (Exceptions $exceptions) {
-        $exceptions->render(function (\Illuminate\Auth\AuthenticationException $e, \Illuminate\Http\Request $request) {
-            if ($request->is('api/*') || $request->expectsJson()) {
+        $exceptions->render(function (Throwable $exception, \Illuminate\Http\Request $request) {
+            if (!$request->is('api/*')) {
+                return null;
+            }
+
+            if ($exception instanceof ValidationException) {
                 return response()->json([
                     'success' => false,
-                    'message' => 'Unauthenticated: Token otentikasi tidak ditemukan atau tidak valid.',
+                    'message' => 'Data yang dikirim tidak valid.',
+                    'errors' => $exception->errors(),
+                ], 422);
+            }
+
+            if ($exception instanceof AuthenticationException) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Autentikasi diperlukan.',
                 ], 401);
             }
+
+            if ($exception instanceof AuthorizationException) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Akses ditolak.',
+                ], 403);
+            }
+
+            if ($exception instanceof ModelNotFoundException) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Data tidak ditemukan.',
+                ], 404);
+            }
+
+            $status = $exception instanceof HttpExceptionInterface
+                ? $exception->getStatusCode()
+                : 500;
+
+            $message = match ($status) {
+                403 => 'Akses ditolak.',
+                404 => 'Data tidak ditemukan.',
+                410 => 'Endpoint tidak lagi tersedia.',
+                429 => 'Terlalu banyak permintaan.',
+                default => $status >= 500
+                    ? 'Terjadi kesalahan internal.'
+                    : 'Permintaan tidak dapat diproses.',
+            };
+
+            return response()->json([
+                'success' => false,
+                'message' => $message,
+            ], $status);
         });
-    })->create();
+    })
+    ->withCommands([
+        \App\Console\Commands\IssueStaffInvitationCode::class,
+    ])
+    ->create();

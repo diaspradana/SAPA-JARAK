@@ -30,6 +30,38 @@ class AppServiceProvider extends ServiceProvider
             throw new LogicException('Mode simulasi WhatsApp tidak boleh aktif di production.');
         }
 
+        RateLimiter::for('auth-login', function (Request $request): array {
+            $identity = strtolower(trim((string) ($request->input('login') ?? $request->input('email'))));
+            $identityHash = hash('sha256', $identity);
+
+            return [
+                Limit::perMinute(5)->by('login-ip:' . $request->ip()),
+                Limit::perMinute(5)->by('login-identity:' . $identityHash),
+            ];
+        });
+
+        RateLimiter::for('auth-register', fn (Request $request) =>
+            Limit::perHour(5)->by('register-ip:' . $request->ip())
+        );
+
+        RateLimiter::for('staff-register', fn (Request $request) =>
+            Limit::perHour(5)->by('staff-register-ip:' . $request->ip())
+        );
+
+        RateLimiter::for('admin-sensitive', function (Request $request): array {
+            return [
+                Limit::perMinute(120)->by('admin-user:' . ($request->user()?->id ?? 'guest')),
+                Limit::perMinute(120)->by('admin-ip:' . $request->ip()),
+            ];
+        });
+
+        RateLimiter::for('admin-invitation-issue', function (Request $request): array {
+            return [
+                Limit::perHour(5)->by('admin-invite-user:' . ($request->user()?->id ?? 'guest')),
+                Limit::perHour(5)->by('admin-invite-ip:' . $request->ip()),
+            ];
+        });
+
         RateLimiter::for('public-otp-request', function (Request $request): array {
             $phone = $request->input('phone') ?? $request->user()?->phone;
             $normalizedPhone = preg_replace('/\D+/', '', (string) $phone);

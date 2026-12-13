@@ -27,7 +27,7 @@ class ExportServiceTest extends TestCase
         $this->exportService = app(ExportService::class);
         $this->hamlet = Hamlet::create(['name' => 'Kalasan', 'code' => 'KLS', 'status' => 'active']);
         $this->otherHamlet = Hamlet::create(['name' => 'Sagi', 'code' => 'SGI', 'status' => 'active']);
-        $this->kasun = User::create([
+        $this->kasun = User::query()->forceCreate([
             'name' => 'Kasun Kalasan',
             'email' => 'kasun@jarak.desa.id',
             'password' => bcrypt('password'),
@@ -108,7 +108,7 @@ class ExportServiceTest extends TestCase
             'address' => 'RT 02 / RW 01',
         ]);
 
-        return Application::create([
+        return Application::query()->forceCreate([
             'ticket_number' => $ticket,
             'beneficiary_id' => $beneficiary->id,
             'hamlet_id' => $hamlet->id,

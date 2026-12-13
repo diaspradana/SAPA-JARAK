@@ -109,7 +109,12 @@ class UserSeeder extends Seeder
 
         foreach ($users as $u) {
             $u['status'] = 'active';
-            User::updateOrCreate(['phone' => $u['phone']], $u);
+            $role = $u['role'];
+            unset($u['role']);
+            $user = User::firstOrNew(['phone' => $u['phone']]);
+            $user->fill($u);
+            $user->role = $role;
+            $user->save();
         }
     }
 }

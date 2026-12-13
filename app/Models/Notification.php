@@ -17,6 +17,7 @@ class Notification extends Model
         'event_type',
         'message',
         'status',
+        'failure_reason',
         'otp_code',
         'otp_expires_at',
         'sent_at',

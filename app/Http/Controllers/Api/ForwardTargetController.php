@@ -47,9 +47,9 @@ class ForwardTargetController extends Controller
         $data['is_active'] ??= true;
         $target = ForwardTarget::create($data);
 
-        $this->audit($request, 'FORWARD_TARGET_CREATED', $target, null, $target->only([
-            'name', 'serves_type', 'email', 'phone', 'address', 'is_active',
-        ]));
+        $this->audit($request, 'FORWARD_TARGET_CREATED', $target, null, [
+            'changed_keys' => array_keys($data),
+        ]);
 
         return response()->json([
             'success' => true,
@@ -61,15 +61,14 @@ class ForwardTargetController extends Controller
     {
         $target = ForwardTarget::query()->findOrFail($id);
         abort_unless($this->policy->update($request->user(), $target), 403);
-        $oldValues = $target->only([
-            'name', 'serves_type', 'email', 'phone', 'address', 'is_active',
-        ]);
-        $target->update($request->validated());
+        $validated = $request->validated();
+        $oldValues = ['changed_keys' => array_keys($validated)];
+        $target->update($validated);
         $target->refresh();
 
-        $this->audit($request, 'FORWARD_TARGET_UPDATED', $target, $oldValues, $target->only([
-            'name', 'serves_type', 'email', 'phone', 'address', 'is_active',
-        ]));
+        $this->audit($request, 'FORWARD_TARGET_UPDATED', $target, $oldValues, [
+            'changed_keys' => array_keys($validated),
+        ]);
 
         return response()->json([
             'success' => true,

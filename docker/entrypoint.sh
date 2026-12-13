@@ -50,7 +50,7 @@ if [ "$DB_CONN" = "mysql" ]; then
     DB_P="${DB_PORT:-3306}"
     DB_N="${DB_DATABASE:-sapa_jarak}"
     DB_U="${DB_USERNAME:-sapa_user}"
-    DB_PW="${DB_PASSWORD:-sapa_secret}"
+    DB_PW="${DB_PASSWORD:?DB_PASSWORD must be set before starting the application}"
 
     echo "Waiting for MySQL database connection at ${DB_H}:${DB_P}/${DB_N}..."
     MAX_RETRIES=40
@@ -109,8 +109,8 @@ if [ "${AUTORUN_MIGRATIONS:-true}" = "true" ]; then
     }
 fi
 
-# 7. Database Seeding (runs automatically if hamlets table is empty)
-if [ "${AUTORUN_SEED:-true}" = "true" ]; then
+# 7. Database Seeding (opt-in; keep disabled for production)
+if [ "${AUTORUN_SEED:-false}" = "true" ]; then
     NEEDS_SEED=$(php -r "
         require 'vendor/autoload.php';
         \$app = require_once 'bootstrap/app.php';

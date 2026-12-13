@@ -133,7 +133,7 @@ class WorkflowModelsAndSeedersTest extends TestCase
         $this->assertFalse($kasun->isDesa());
         $this->assertSame([$application->id], $beneficiary->applications->pluck('id')->all());
 
-        $desa = User::create([
+        $desa = User::query()->forceCreate([
             'name' => 'Admin Desa Uji',
             'email' => 'admin-uji@example.test',
             'phone' => '080000000002',
@@ -202,7 +202,7 @@ class WorkflowModelsAndSeedersTest extends TestCase
             'hamlet_id' => $hamlet->id,
             'address' => 'Alamat uji',
         ]);
-        $kasun = User::create([
+        $kasun = User::query()->forceCreate([
             'name' => 'Kasun Uji',
             'email' => 'kasun-uji@example.test',
             'phone' => '080000000001',
@@ -210,7 +210,7 @@ class WorkflowModelsAndSeedersTest extends TestCase
             'role' => 'kasun',
             'hamlet_id' => $hamlet->id,
         ]);
-        $application = Application::create([
+        $application = Application::query()->forceCreate([
             'ticket_number' => 'SPJ-2026-9901',
             'beneficiary_id' => $beneficiary->id,
             'hamlet_id' => $hamlet->id,

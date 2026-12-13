@@ -60,7 +60,6 @@ class DesaVerificationService
                     'decision' => $decision,
                     'old_status' => $oldStatus?->value,
                     'new_status' => $newStatus->value,
-                    'note' => $note !== '' ? $note : null,
                     'actor_user_id' => $actor->id,
                 ]
             );
@@ -69,15 +68,16 @@ class DesaVerificationService
         });
 
         try {
-            $this->whatsapp->notifyStatusChange(
-                $application,
-                $application->status?->value ?? '',
-                $note !== '' ? $note : null
-            );
+            match ($application->status) {
+                ApplicationStatus::VERIFIED => $this->whatsapp->notifyApplicationVerified($application),
+                ApplicationStatus::NEEDS_COMPLETION => $this->whatsapp->notifyApplicationReturned($application),
+                ApplicationStatus::REJECTED => $this->whatsapp->notifyApplicationRejected($application),
+                default => null,
+            };
         } catch (Throwable $exception) {
             Log::error('Verifikasi Desa tersimpan, tetapi notifikasi WhatsApp gagal.', [
                 'application_id' => $application->id,
-                'exception' => $exception->getMessage(),
+                'exception_class' => $exception::class,
             ]);
         }
 

@@ -13,6 +13,11 @@ return [
 
     'url' => env('APP_URL', 'http://localhost:8000'),
 
+    'trusted_proxies' => array_values(array_filter(array_map(
+        'trim',
+        explode(',', env('TRUSTED_PROXIES', ''))
+    ))),
+
     'timezone' => env('APP_TIMEZONE', 'Asia/Jakarta'),
 
     'locale' => env('APP_LOCALE', 'id'),

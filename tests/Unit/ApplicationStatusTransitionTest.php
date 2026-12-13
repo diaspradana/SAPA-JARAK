@@ -97,7 +97,7 @@ class ApplicationStatusTransitionTest extends TestCase
 
     private function makeWorkflowApplication(ApplicationStatus $status, int $suffix): Application
     {
-        return Application::create([
+        return Application::query()->forceCreate([
             'ticket_number' => sprintf('SPJ-2026-%04d', $suffix),
             'beneficiary_id' => $this->beneficiary->id,
             'hamlet_id' => $this->hamlet->id,

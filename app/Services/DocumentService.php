@@ -76,8 +76,7 @@ class DocumentService
                         $disk->delete($path);
                     } catch (Throwable $cleanupException) {
                         Log::critical('Gagal membersihkan berkas parsial pada disk privat.', [
-                            'file_path' => $path,
-                            'exception' => $cleanupException->getMessage(),
+                            'exception_class' => $cleanupException::class,
                         ]);
                     }
                 }

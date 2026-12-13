@@ -142,37 +142,10 @@ class KasunController extends Controller
 
     public function updateSchedule(Request $request, int $id)
     {
-        $user = $request->user();
-        abort_unless($user && $user->role === 'kasun', 403, 'Jadwal survei hanya dapat diubah akun Kasun.');
-        abort_unless($user->hamlet_id, 403, 'Akun Kasun belum memiliki wilayah dusun yang ditetapkan.');
-
-        $application = Application::where('hamlet_id', $user->hamlet_id)->findOrFail($id);
-        $validated = $request->validate([
-            'scheduled_at' => 'nullable|date',
-        ]);
-
-        $oldScheduledAt = $application->survey_scheduled_at?->toISOString();
-        $application->survey_scheduled_at = $validated['scheduled_at'] ?? null;
-        $application->save();
-
-        AuditLog::create([
-            'application_id' => $application->id,
-            'user_id' => $user->id,
-            'actor_name' => $user->name,
-            'action' => 'SURVEY_SCHEDULE_UPDATED',
-            'entity_type' => Application::class,
-            'entity_id' => $application->id,
-            'old_values' => ['survey_scheduled_at' => $oldScheduledAt],
-            'new_values' => ['survey_scheduled_at' => $application->survey_scheduled_at?->toISOString()],
-            'ip_address' => $request->ip(),
-            'user_agent' => $request->userAgent(),
-        ]);
-
         return response()->json([
-            'success' => true,
-            'message' => 'Jadwal survei berhasil disimpan di server.',
-            'data' => ['survey_scheduled_at' => $application->survey_scheduled_at],
-        ]);
+            'success' => false,
+            'message' => 'Penjadwalan survei tidak lagi didukung.',
+        ], 410);
     }
 
     public function submitSurvey(SubmitKasunSurveyRequest $request, int $id)
@@ -238,6 +211,28 @@ class KasunController extends Controller
         $filters = $request->only(['status', 'delimiter']);
         $filters['hamlet_id'] = $user->hamlet_id;
         $format = $request->input('format', 'csv');
+
+        $query = Application::query()->where('hamlet_id', $user->hamlet_id);
+        if (!empty($filters['status'])) {
+            $query->where('status', $filters['status']);
+        }
+        AuditLog::create([
+            'user_id' => $user->id,
+            'actor_name' => $user->name,
+            'action' => 'KASUN_BENEFICIARIES_EXPORTED',
+            'entity_type' => Application::class,
+            'old_values' => null,
+            'new_values' => [
+                'filters' => array_filter([
+                    'status' => $filters['status'] ?? null,
+                    'hamlet_id' => $user->hamlet_id,
+                    'format' => $format,
+                ], fn ($value) => $value !== null),
+                'row_count' => $query->count(),
+            ],
+            'ip_address' => $request->ip(),
+            'user_agent' => $request->userAgent(),
+        ]);
 
         return $exportService->exportKasunQueue($filters, $user, $format);
     }

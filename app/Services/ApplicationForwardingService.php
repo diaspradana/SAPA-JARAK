@@ -211,18 +211,16 @@ class ApplicationForwardingService
             $result['forwarding']->refresh();
         }
 
-        if ($result['changed_main_status']) {
-            try {
-                $this->whatsapp->notifyStatusChange(
-                    $result['application'],
-                    ApplicationStatus::FORWARDED->value
-                );
-            } catch (Throwable $exception) {
-                Log::warning('Penerusan tercatat, tetapi notifikasi WhatsApp gagal.', [
-                    'application_id' => $result['application']->id,
-                    'exception_class' => $exception::class,
-                ]);
-            }
+        try {
+            $this->whatsapp->notifyApplicationForwarded(
+                $result['application'],
+                $result['forwarding']->forwarded_to_name
+            );
+        } catch (Throwable $exception) {
+            Log::warning('Penerusan tercatat, tetapi notifikasi WhatsApp gagal.', [
+                'application_id' => $result['application']->id,
+                'exception_class' => $exception::class,
+            ]);
         }
 
         $message = match ($result['forwarding']->sent_via?->value) {
@@ -353,14 +351,8 @@ class ApplicationForwardingService
                 'action' => 'DINAS_STATUS_UPDATED',
                 'entity_type' => ApplicationForwarding::class,
                 'entity_id' => $forwarding->id,
-                'old_values' => [
-                    'dinas_status' => $oldStatus,
-                    'dinas_status_note' => $oldNote,
-                ],
-                'new_values' => [
-                    'dinas_status' => $dinasStatus,
-                    'dinas_status_note' => $forwarding->dinas_status_note,
-                ],
+                'old_values' => ['dinas_status' => $oldStatus],
+                'new_values' => ['dinas_status' => $dinasStatus],
                 'ip_address' => request()->ip(),
                 'user_agent' => request()->userAgent(),
             ]);

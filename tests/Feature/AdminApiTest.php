@@ -34,7 +34,7 @@ class AdminApiTest extends TestCase
             'status' => 'active',
         ]);
 
-        $this->admin = User::create([
+        $this->admin = User::query()->forceCreate([
             'name' => 'Administrator SAPA-JARAK',
             'email' => 'admin@jarak-kediri.desa.id',
             'phone' => '081234567000',
@@ -43,7 +43,7 @@ class AdminApiTest extends TestCase
             'status' => 'active',
         ]);
 
-        $this->desaAdmin = User::create([
+        $this->desaAdmin = User::query()->forceCreate([
             'name' => 'Sekretaris Desa',
             'email' => 'sekdes@jarak-kediri.desa.id',
             'phone' => '081234567002',
@@ -52,7 +52,7 @@ class AdminApiTest extends TestCase
             'status' => 'active',
         ]);
 
-        $this->kasun = User::create([
+        $this->kasun = User::query()->forceCreate([
             'name' => 'Bpk. Agus Santoso (Kasun Kalasan)',
             'email' => 'kasun.kalasan@jarak-kediri.desa.id',
             'phone' => '081234567803',
@@ -61,6 +61,17 @@ class AdminApiTest extends TestCase
             'hamlet_id' => $this->hamletKalasan->id,
             'status' => 'active',
         ]);
+    }
+
+    public function test_user_role_and_application_status_are_not_mass_assignable(): void
+    {
+        $this->kasun->fill(['role' => 'admin']);
+        $this->assertSame('kasun', $this->kasun->role);
+
+        $application = new Application();
+        $application->status = 'SUBMITTED';
+        $application->fill(['status' => 'REJECTED']);
+        $this->assertSame('SUBMITTED', $application->status?->value);
     }
 
     public function test_unauthenticated_request_to_admin_endpoints_returns_401(): void
@@ -119,7 +130,7 @@ class AdminApiTest extends TestCase
             'rw' => '02',
             'address' => 'Dusun Kalasan Timur',
         ]);
-        $application = Application::create([
+        $application = Application::query()->forceCreate([
             'ticket_number' => '#JRK-KLS-2026-001',
             'beneficiary_id' => $beneficiary->id,
             'hamlet_id' => $this->hamletKalasan->id,
@@ -285,7 +296,7 @@ class AdminApiTest extends TestCase
     {
         Sanctum::actingAs($this->admin, ['role:admin', '*']);
 
-        $userToDelete = User::create([
+        $userToDelete = User::query()->forceCreate([
             'name' => 'Staf Magang',
             'email' => 'magang@jarak.desa.id',
             'phone' => '081298765432',
@@ -402,7 +413,7 @@ class AdminApiTest extends TestCase
     public function test_admin_can_read_update_and_delete_other_admin_accounts(): void
     {
         Sanctum::actingAs($this->admin, ['role:admin', '*']);
-        $otherAdmin = User::create([
+        $otherAdmin = User::query()->forceCreate([
             'name' => 'Administrator Kedua',
             'email' => 'admin.kedua@jarak-kediri.desa.id',
             'phone' => '081234567905',

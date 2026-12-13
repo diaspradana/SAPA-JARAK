@@ -40,7 +40,7 @@ class ServerDemoDataTest extends TestCase
         ])->count());
     }
 
-    public function test_kasun_survey_schedule_is_persisted_and_scoped_to_the_assigned_hamlet(): void
+    public function test_legacy_kasun_survey_schedule_endpoint_returns_gone_without_changing_data(): void
     {
         $this->seed(DatabaseSeeder::class);
         $kasun = User::where('phone', '081234567801')->firstOrFail();
@@ -51,22 +51,17 @@ class ServerDemoDataTest extends TestCase
             ->putJson("/api/kasun/applications/{$application->id}/schedule", [
                 'scheduled_at' => '2026-10-12 09:00:00',
             ])
-            ->assertOk()
-            ->assertJsonPath('success', true);
+            ->assertStatus(410)
+            ->assertJsonPath('success', false);
 
         $this->assertDatabaseHas('applications', [
             'id' => $application->id,
-            'survey_scheduled_at' => '2026-10-12 09:00:00',
-        ]);
-        $this->assertDatabaseHas('audit_logs', [
-            'application_id' => $application->id,
-            'user_id' => $kasun->id,
-            'action' => 'SURVEY_SCHEDULE_UPDATED',
+            'survey_scheduled_at' => null,
         ]);
 
         $this->putJson("/api/kasun/applications/{$otherHamletApplication->id}/schedule", [
             'scheduled_at' => '2026-10-13 09:00:00',
-        ])->assertNotFound();
+        ])->assertStatus(410);
     }
 
     public function test_warga_profile_and_password_changes_are_saved_to_the_server(): void

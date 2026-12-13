@@ -205,6 +205,8 @@ APP_KEY=base64:GENERATE_NANTI_DENGAN_ARTISAN
 APP_DEBUG=false
 APP_URL=https://sapa-jarak.desa.id
 APP_PORT=8000
+CORS_ALLOWED_ORIGINS=https://sapa-jarak.desa.id
+TRUSTED_PROXIES=
 
 APP_TIMEZONE=Asia/Jakarta
 APP_LOCALE=id
@@ -222,11 +224,10 @@ DB_USERNAME=sapa_desa_user
 DB_PASSWORD=GantiDenganKataSandiBasisDataYangKuatDanAcak!
 DB_ROOT_PASSWORD=GantiDenganKataSandiRootMySQLYangSangatKuat!
 FORWARD_DB_PORT=3306
-ADMIN_REGISTRATION_CODE=AturKodeUndanganAdminDesaYangRahasia
 
 # 3. Otomasi Inisialisasi Kontainer
 AUTORUN_MIGRATIONS=true
-AUTORUN_SEED=true
+AUTORUN_SEED=false
 OPTIMIZE_LARAVEL=true
 
 # 4. Konfigurasi phpMyAdmin (Opsional - Tools Profile)
@@ -237,14 +238,16 @@ WHATSAPP_GATEWAY_URL=https://api.fonnte.com/send
 WHATSAPP_API_TOKEN=token_resmi_dari_desa_jarak_fonnte
 WHATSAPP_SIMULATION_MODE=false
 
-Docker meneruskan ketiga variabel ini ke container aplikasi. Fonnte mengharuskan request `multipart/form-data`, header `Authorization` berisi token langsung (tanpa prefix `Bearer`), dan `countryCode=62`. Pastikan perangkat WhatsApp terhubung di akun Fonnte. Jangan aktifkan mode simulasi di staging/production; aplikasi menolak simulasi di luar local/testing dan hanya menganggap pesan terkirim setelah respons provider menyatakan `status: true`. Respons sukses berarti gateway menerima permintaan, bukan bukti pesan sudah diterima atau dibaca.
+Docker meneruskan ketiga variabel ini ke container aplikasi. Fonnte mengharuskan request `multipart/form-data`, header `Authorization` berisi token langsung (tanpa prefix `Bearer`), dan `countryCode=62`. Pastikan perangkat WhatsApp terhubung di akun Fonnte. Jangan aktifkan mode simulasi di production; aplikasi menolak simulasi di production dan hanya menganggap pesan terkirim setelah respons provider menyatakan `status: true`. Respons sukses berarti gateway menerima permintaan, bukan bukti pesan sudah diterima atau dibaca.
 
 # 6. Alamat Layanan Pendukung Keputusan AI (FastAPI Microservice)
 ML_SERVICE_URL=http://ai_assistant:8001
 ML_PORT=8001
 ```
 
-`ADMIN_REGISTRATION_CODE` adalah kode undangan untuk pendaftaran akun Admin Desa. Simpan hanya di konfigurasi server dan bagikan secara terbatas. Jika variabel belum diatur, pendaftaran Admin Desa ditolak; pendaftaran warga tetap tersedia.
+`DB_PASSWORD` dan `DB_ROOT_PASSWORD` wajib diganti dengan nilai kuat dan unik sebelum menjalankan Compose; Compose berhenti bila keduanya kosong. `CORS_ALLOWED_ORIGINS` harus berisi origin frontend yang tepat (pisahkan beberapa origin dengan koma); jangan gunakan wildcard saat kredensial diizinkan. Isi `TRUSTED_PROXIES` hanya dengan alamat IP/CIDR reverse proxy yang benar-benar dipercaya. Seeder demo harus tetap nonaktif pada produksi.
+
+Pendaftaran `/api/auth/register` hanya untuk warga. Akun petugas dibuat melalui `/api/auth/register-staff` menggunakan kode undangan sekali pakai yang terikat ke role dan kedaluwarsa. Untuk bootstrap administrator pertama, jalankan `docker exec sapa_jarak_app php artisan app:issue-staff-invitation admin`, lalu gunakan kode yang ditampilkan satu kali pada endpoint tersebut. Administrator yang sudah aktif dapat menerbitkan kode Kasun atau administrator dari `/api/admin/invitation-code/regenerate`; akun petugas berikutnya berstatus nonaktif sampai diaktifkan administrator. Hash kode disimpan di database, bukan nilai plaintext.
 
 ---
 
