@@ -7,8 +7,6 @@ import HomeView from './views/public/HomeView';
 import SubmissionWizardView from './views/public/SubmissionWizardView';
 import TrackingDetailView from './views/public/TrackingDetailView';
 import KasunDashboardView from './views/kasun/KasunDashboardView';
-import KasunSurveyView from './views/kasun/KasunSurveyView';
-import KasunSurveyResultView from './views/kasun/KasunSurveyResultView';
 import DesaDashboardView from './views/desa/DesaDashboardView';
 import LoginView from './views/auth/LoginView';
 import RegisterView from './views/auth/RegisterView';
@@ -47,10 +45,6 @@ function MainRouter() {
         return <TrackingDetailView />;
       case 'kasun_dashboard':
         return <KasunDashboardView />;
-      case 'kasun_verifikasi':
-        return <KasunSurveyView />;
-      case 'kasun_hasil':
-        return <KasunSurveyResultView />;
       case 'desa_dashboard':
         return <DesaDashboardView />;
       case 'warga_dashboard':

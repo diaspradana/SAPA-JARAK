@@ -54,6 +54,7 @@ class KasunSurveyApiTest extends TestCase
         $foreignApplication = $this->makeApplication($this->otherHamlet);
 
         $this->getJson('/api/kasun/queue')->assertUnauthorized();
+        $this->getJson("/api/kasun/applications/{$application->id}")->assertUnauthorized();
 
         $desa = $this->makeUser('admin', $this->assignedHamlet);
         Sanctum::actingAs($desa);
@@ -164,6 +165,45 @@ class KasunSurveyApiTest extends TestCase
         $this->submitSurvey($unknown, [
             'answers' => ['999999' => true],
         ])->assertUnprocessable()->assertJsonValidationErrors(['answers.999999']);
+    }
+
+    public function test_multipart_boolean_answers_accept_one_and_zero_without_changing_json_contract(): void
+    {
+        Sanctum::actingAs($this->kasun);
+        $booleanCriteria = SurveyCriterion::where('type', 'RTLH')
+            ->where('input_type', 'boolean')
+            ->orderBy('id')
+            ->take(2)
+            ->get();
+        $this->assertCount(2, $booleanCriteria);
+
+        $application = $this->makeApplication($this->assignedHamlet);
+        $answers = [
+            (string) $booleanCriteria[0]->id => '1',
+            (string) $booleanCriteria[1]->id => '0',
+        ];
+
+        $this->submitSurvey($application, [
+            'recommendation' => 'LAYAK_DITERUSKAN',
+            'answers' => $answers,
+        ], [$this->png('multipart-survey.png')])->assertOk();
+
+        $this->assertSame([
+            (string) $booleanCriteria[0]->id => true,
+            (string) $booleanCriteria[1]->id => false,
+        ], $application->latestVerification()->firstOrFail()->answers);
+
+        $jsonApplication = $this->makeApplication($this->assignedHamlet);
+        $jsonResponse = $this->postJson("/api/kasun/applications/{$jsonApplication->id}/survey", [
+            'recommendation' => 'TIDAK_LAYAK',
+            'answers' => [(string) $booleanCriteria[0]->id => true],
+        ])->assertOk();
+
+        $this->assertSame(
+            true,
+            $jsonApplication->latestVerification()->firstOrFail()->answers[(string) $booleanCriteria[0]->id]
+        );
+        $jsonResponse->assertJsonPath('data.status', 'SURVEYED');
     }
 
     public function test_recommendations_map_to_the_requested_application_statuses(): void

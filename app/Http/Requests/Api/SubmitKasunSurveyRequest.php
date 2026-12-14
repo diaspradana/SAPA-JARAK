@@ -13,6 +13,24 @@ use Illuminate\Validation\Validator;
 
 class SubmitKasunSurveyRequest extends FormRequest
 {
+    protected function prepareForValidation(): void
+    {
+        $answers = $this->input('answers');
+        if (!is_array($answers)) {
+            return;
+        }
+
+        foreach ($answers as $criterionId => $value) {
+            if ($value === '1') {
+                $answers[$criterionId] = true;
+            } elseif ($value === '0') {
+                $answers[$criterionId] = false;
+            }
+        }
+
+        $this->merge(['answers' => $answers]);
+    }
+
     public function authorize(): bool
     {
         $user = $this->user();

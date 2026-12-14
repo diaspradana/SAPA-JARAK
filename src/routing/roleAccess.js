@@ -5,7 +5,7 @@ const PUBLIC_VIEWS = new Set([
 
 const ROLE_VIEWS = {
   public: new Set(['warga_dashboard', 'ajukan', 'lacak']),
-  kasun: new Set(['kasun_dashboard', 'kasun_verifikasi', 'kasun_hasil']),
+  kasun: new Set(['kasun_dashboard']),
   admin: new Set(['desa_dashboard'])
 };
 

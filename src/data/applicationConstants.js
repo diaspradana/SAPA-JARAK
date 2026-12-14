@@ -19,11 +19,17 @@ export const SURVEY_RECOMMENDATIONS = {
 };
 
 export const DINAS_STATUSES = {
-  NONE: 'Belum ada pembaruan',
+  NONE: 'Belum ada tanggapan',
   RECEIVED: 'Diterima',
-  IN_PROCESS: 'Diproses',
+  IN_PROCESS: 'Sedang diproses',
   APPROVED: 'Disetujui',
   REJECTED: 'Ditolak'
+};
+
+export const SERVES_TYPES = {
+  RTLH: 'RTLH',
+  DISABILITAS: 'Disabilitas',
+  BOTH: 'RTLH & Disabilitas'
 };
 
 export const SURVEY_CRITERIA_TYPES = ['boolean', 'select', 'text'];

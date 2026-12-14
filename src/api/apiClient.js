@@ -156,6 +156,65 @@ async function request(path, options = {}) {
   return payload;
 }
 
+async function requestBlob(path, options = {}) {
+  const { auth, ...fetchOptions } = options;
+  const token = auth === false ? null : getStoredToken();
+  const headers = {
+    Accept: 'application/octet-stream',
+    ...(options.headers || {})
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  let response;
+  try {
+    const url = `${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`;
+    response = await fetch(url, { ...fetchOptions, headers });
+  } catch {
+    throw new ApiError('Server tidak dapat dihubungi. Periksa koneksi lalu coba kembali.');
+  }
+
+  const hadSession = Boolean(token || getStoredToken());
+  if (response.status === 401 && hadSession && unauthorizedHandler) {
+    unauthorizedHandler();
+  }
+
+  if (!response.ok) {
+    let payload = {};
+    try {
+      payload = await response.json();
+    } catch {
+      payload = {};
+    }
+
+    if (response.status === 429) {
+      const retryAfter = response.headers.get('Retry-After');
+      throw new ApiError(retryAfterMessage(retryAfter), {
+        status: response.status,
+        retryAfter
+      });
+    }
+    if (response.status === 501 || response.status >= 500) {
+      throw new ApiError('Layanan belum dapat memproses permintaan. Silakan coba kembali nanti.', {
+        status: response.status
+      });
+    }
+
+    const message = response.status === 403
+      ? 'Anda tidak memiliki izin untuk membuka dokumen ini.'
+      : response.status === 401
+        ? hadSession
+          ? 'Sesi berakhir, silakan masuk kembali'
+          : 'Autentikasi diperlukan.'
+        : payload.message || 'Dokumen tidak dapat dibuka.';
+    throw new ApiError(message, { status: response.status });
+  }
+
+  return {
+    blob: await response.blob(),
+    contentType: response.headers.get('Content-Type') || 'application/octet-stream'
+  };
+}
+
 export const apiClient = {
   getToken: getStoredToken,
   setToken: setStoredToken,
@@ -164,6 +223,9 @@ export const apiClient = {
     unauthorizedHandler = handler;
   },
   request,
+  getBlob(path, options = {}) {
+    return requestBlob(path, { ...options, method: 'GET' });
+  },
   get(path, options = {}) {
     return request(path, { ...options, method: 'GET' });
   },
