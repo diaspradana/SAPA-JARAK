@@ -41,7 +41,6 @@ database/sqlite/
 *.sql.gz
 *.dump
 *.dump.gz
-ml_service/dataset_bansos_jarak.csv
 
 # ------------------------------------------------------------------------------
 # 3. Berkas Unggahan Warga & Storage Internal (Foto Asli, KTP, Tanda Tangan)

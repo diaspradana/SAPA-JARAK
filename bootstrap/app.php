@@ -17,10 +17,6 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware) {
-        $trustedProxies = config('app.trusted_proxies');
-        if ($trustedProxies !== []) {
-            $middleware->trustProxies(at: $trustedProxies);
-        }
         $middleware->validateCsrfTokens(except: [
             'api/*',
         ]);

@@ -2,15 +2,26 @@
 
 namespace Tests\Feature;
 
+use App\Providers\AppServiceProvider;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Middleware\TrustProxies;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Support\Facades\URL;
 use Laravel\Sanctum\PersonalAccessToken;
 use Tests\TestCase;
 
 class SecurityHardeningTest extends TestCase
 {
     use RefreshDatabase;
+
+    protected function tearDown(): void
+    {
+        TrustProxies::flushState();
+
+        parent::tearDown();
+    }
 
     public function test_every_api_route_outside_explicit_public_and_auth_paths_requires_sanctum(): void
     {
@@ -101,5 +112,76 @@ class SecurityHardeningTest extends TestCase
             ->assertJsonPath('message', 'Token tidak berlaku.');
 
         $this->assertDatabaseMissing('personal_access_tokens', ['id' => $token->id]);
+    }
+
+    public function test_configured_proxy_controls_forwarded_ip_and_https_url_scheme(): void
+    {
+        $this->configureProxyContextRoute();
+
+        $this->withServerVariables([
+            'REMOTE_ADDR' => '10.0.0.1',
+            'HTTP_X_FORWARDED_FOR' => '198.51.100.20',
+            'HTTP_X_FORWARDED_PROTO' => 'https',
+        ])->getJson('/api/test-proxy-context')
+            ->assertOk()
+            ->assertExactJson([
+                'ip' => '198.51.100.20',
+                'url_scheme' => 'https',
+            ]);
+    }
+
+    public function test_untrusted_proxy_cannot_override_forwarded_ip_or_https_scheme(): void
+    {
+        $this->configureProxyContextRoute();
+
+        $this->withServerVariables([
+            'REMOTE_ADDR' => '192.0.2.10',
+            'HTTP_X_FORWARDED_FOR' => '198.51.100.99',
+            'HTTP_X_FORWARDED_PROTO' => 'https',
+        ])->getJson('/api/test-proxy-context')
+            ->assertOk()
+            ->assertExactJson([
+                'ip' => '192.0.2.10',
+                'url_scheme' => 'http',
+            ]);
+    }
+
+    public function test_untrusted_forwarded_for_cannot_rotate_otp_rate_limit_ip(): void
+    {
+        $this->configureProxyContextRoute();
+
+        for ($attempt = 0; $attempt < 10; $attempt++) {
+            $this->withServerVariables([
+                'REMOTE_ADDR' => '192.0.2.10',
+                'HTTP_X_FORWARDED_FOR' => '198.51.100.' . (20 + $attempt),
+                'HTTP_X_FORWARDED_PROTO' => 'https',
+            ])->postJson('/api/test-proxy-context', [
+                'phone' => sprintf('0812345%05d', $attempt),
+            ])->assertOk();
+        }
+
+        $this->withServerVariables([
+            'REMOTE_ADDR' => '192.0.2.10',
+            'HTTP_X_FORWARDED_FOR' => '198.51.100.250',
+            'HTTP_X_FORWARDED_PROTO' => 'https',
+        ])->postJson('/api/test-proxy-context', [
+            'phone' => '081234599999',
+        ])->assertTooManyRequests();
+    }
+
+    private function configureProxyContextRoute(): void
+    {
+        config(['app.trusted_proxies' => ['10.0.0.1']]);
+        TrustProxies::flushState();
+        (new AppServiceProvider($this->app))->boot();
+
+        Route::match(['GET', 'POST'], '/api/test-proxy-context', function (Request $request) {
+            URL::setRequest($request);
+
+            return response()->json([
+                'ip' => $request->ip(),
+                'url_scheme' => parse_url(url('/forwarded'), PHP_URL_SCHEME),
+            ]);
+        })->middleware('throttle:public-otp-request');
     }
 }

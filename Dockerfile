@@ -87,6 +87,7 @@ RUN mkdir -p \
     storage/framework/cache/data \
     storage/logs \
     storage/app/public \
+    storage/app/private \
     bootstrap/cache \
     database && \
     chown -R www-data:www-data /var/www/html && \

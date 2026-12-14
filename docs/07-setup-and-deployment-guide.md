@@ -240,12 +240,23 @@ WHATSAPP_SIMULATION_MODE=false
 
 Docker meneruskan ketiga variabel ini ke container aplikasi. Fonnte mengharuskan request `multipart/form-data`, header `Authorization` berisi token langsung (tanpa prefix `Bearer`), dan `countryCode=62`. Pastikan perangkat WhatsApp terhubung di akun Fonnte. Jangan aktifkan mode simulasi di production; aplikasi menolak simulasi di production dan hanya menganggap pesan terkirim setelah respons provider menyatakan `status: true`. Respons sukses berarti gateway menerima permintaan, bukan bukti pesan sudah diterima atau dibaca.
 
-# 6. Alamat Layanan Pendukung Keputusan AI (FastAPI Microservice)
-ML_SERVICE_URL=http://ai_assistant:8001
-ML_PORT=8001
+# 6. Konfigurasi Queue Worker & Email SMTP
+QUEUE_CONNECTION=database
+MAIL_MAILER=smtp
+MAIL_HOST=smtp.example.com
+MAIL_PORT=587
+MAIL_USERNAME=
+MAIL_PASSWORD=
+MAIL_SCHEME=tls
+MAIL_FROM_ADDRESS=no-reply@example.com
+MAIL_FROM_NAME="${APP_NAME}"
 ```
 
+`QUEUE_CONNECTION=database` memakai tabel `jobs`, `job_batches`, dan `failed_jobs` (dibuat oleh migrasi `2026_12_15_000001_create_jobs_table.php`). Di dalam kontainer `app`, Supervisor (`docker/supervisor/sapa-jarak.ini`) menjalankan proses `queue-worker` (`php /var/www/html/artisan queue:work --sleep=3 --tries=3 --max-time=3600` sebagai `www-data`) untuk email penerusan dinas. Pengiriman OTP dan notifikasi WhatsApp dilakukan sinkron melalui gateway.
+
 `DB_PASSWORD` dan `DB_ROOT_PASSWORD` wajib diganti dengan nilai kuat dan unik sebelum menjalankan Compose; Compose berhenti bila keduanya kosong. `CORS_ALLOWED_ORIGINS` harus berisi origin frontend yang tepat (pisahkan beberapa origin dengan koma); jangan gunakan wildcard saat kredensial diizinkan. Isi `TRUSTED_PROXIES` hanya dengan alamat IP/CIDR reverse proxy yang benar-benar dipercaya. Seeder demo harus tetap nonaktif pada produksi.
+
+Setelah migrasi pada instalasi production baru, jalankan `php artisan db:seed --force` **satu kali** untuk mengisi data master. Jangan jalankan ulang setelah data master diedit. Dengan `APP_ENV=production`, `DatabaseSeeder` tidak menjalankan akun atau pengajuan demo.
 
 Pendaftaran `/api/auth/register` hanya untuk warga. Akun petugas dibuat melalui `/api/auth/register-staff` menggunakan kode undangan sekali pakai yang terikat ke role dan kedaluwarsa.
 
@@ -289,7 +300,6 @@ echo "YOUR_GITHUB_PAT" | docker login ghcr.io -u YOUR_GITHUB_USERNAME --password
 # 2. Tentukan nama image pada berkas .env atau environment shell
 # PENTING: Nama repositori pada GHCR wajib menggunakan huruf kecil (lowercase)!
 export APP_IMAGE="ghcr.io/your-username/sapa-jarak-app:latest"
-export AI_IMAGE="ghcr.io/your-username/sapa-jarak-ai:latest"
 
 # 3. Tarik seluruh image siap pakai ke server VPS
 docker compose pull
@@ -341,15 +351,14 @@ Saat kontainer `sapa_jarak_app` pertama kali dinyalakan, skrip [`docker/entrypoi
        │
        ├─► 6. Eksekusi Migrasi Basis Data Otomatis (`php artisan migrate --force`)
        │
-       ├─► 7. Pengecekan Ketersediaan Data Awal (Idempotent Seed: Cek `Hamlet::count() === 0`)
-       │       └─► Jika kosong: `php artisan db:seed --force`
-       │       └─► Jika sudah ada: Melewati proses seeding agar data tidak tertimpa
+       ├─► 7. Pengecekan Ketersediaan Data Awal (opsional; AUTORUN_SEED=false secara default)
+       │       └─► Untuk inisialisasi production, jalankan `php artisan db:seed --force` satu kali setelah migrasi
        │
        ├─► 8. Pembuatan Symlink Direktori Storage (`php artisan storage:link --force`)
        │
        ├─► 9. Pemanasan Cache Produksi (Route, Config, & View Cache jika OPTIMIZE_LARAVEL=true)
        │
-       └─► 10. Menjalankan Supervisord sebagai PID 1 (Mengontrol PHP-FPM dan Nginx)
+       └─► 10. Menjalankan Supervisord sebagai PID 1 (Mengontrol PHP-FPM, Nginx, dan Queue Worker)
 ```
 
 ---
@@ -365,22 +374,26 @@ docker compose ps
 Pastikan seluruh kontainer berada pada status `Up (healthy)`:
 ```text
 NAME             IMAGE                       COMMAND                  SERVICE        STATUS                    PORTS
-sapa_jarak_ai    sapa-jarak-ai:latest        "uvicorn main:app --…"   ai_assistant   Up (healthy)              0.0.0.0:8001->8001/tcp
 sapa_jarak_app   sapa-jarak-app:latest       "/usr/local/bin/dock…"   app            Up (healthy)              0.0.0.0:8000->80/tcp
 sapa_jarak_db    mysql:8.0                   "docker-entrypoint.s…"   db             Up (healthy)              0.0.0.0:3306->3306/tcp
 ```
 
-### 6.2 Uji Endpoint Kesehatan (*Health Check API*)
+### 6.2 Uji Endpoint Kesehatan & Queue Worker
 ```bash
 # 1. Uji Health Endpoint Laravel 11 (App Container)
 curl -i http://localhost:8000/up
-
 # Respon yang diharapkan: HTTP/1.1 200 OK
 
-# 2. Uji Health Endpoint AI Microservice (FastAPI Container)
-curl -i http://localhost:8001/health
+# 2. Pastikan Supervisor queue-worker aktif
+docker compose exec app supervisorctl status
+# Output yang diharapkan: php-fpm RUNNING, nginx RUNNING, queue-worker RUNNING
+```
 
-# Respon yang diharapkan: {"status":"healthy","model_loaded":true,"face_blur_ready":true}
+### 6.2.1 Backup Storage Privat (`storage/app/private`)
+Seluruh berkas warga terunggah dan paket PDF penerusan dinas disimpan di disk `private_documents` (`storage/app/private`, tidak dilayani publik dan tidak di-commit ke Git). Folder ini berada di dalam volume Docker `sapa_storage` (`/var/www/html/storage`). Lakukan backup berkala bersama database:
+```bash
+docker run --rm -v sapa_jarak_v2_sapa_storage:/source:ro -v $(pwd)/backups:/backup alpine \
+  tar -czf /backup/sapa_storage_$(date +%F).tar.gz -C /source app/private
 ```
 
 ### 6.3 Uji Otentikasi dan Rute Admin
@@ -733,6 +746,6 @@ php artisan serve --port=8000
 # 5. Jalankan server frontend Vite HMR (Terminal 2)
 npm run dev
 
-# 6. Jalankan AI Mocking Sidecar (Terminal 3 - Opsional)
-cd ml_service && uvicorn main:app --port 8001
+# 6. Jalankan queue worker lokal (Terminal 3)
+php artisan queue:work --sleep=3 --tries=3
 ```

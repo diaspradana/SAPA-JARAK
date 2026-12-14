@@ -37,9 +37,9 @@ services:
       LOG_LEVEL: "${LOG_LEVEL:-info}"
       SESSION_DRIVER: "file"
       CACHE_STORE: "file"
-      QUEUE_CONNECTION: "sync"
+      QUEUE_CONNECTION: "${QUEUE_CONNECTION:-database}"
 
-      # Email transport. Forwarding jobs run synchronously; no worker service is configured.
+      # Email transport (dispatched asynchronously via Supervisor queue-worker)
       MAIL_MAILER: "${MAIL_MAILER:-smtp}"
       MAIL_HOST: "${MAIL_HOST:-127.0.0.1}"
       MAIL_PORT: "${MAIL_PORT:-587}"
@@ -53,17 +53,11 @@ services:
       WHATSAPP_GATEWAY_URL: "${WHATSAPP_GATEWAY_URL:-https://api.fonnte.com/send}"
       WHATSAPP_API_TOKEN: "${WHATSAPP_API_TOKEN:-}"
       WHATSAPP_SIMULATION_MODE: "${WHATSAPP_SIMULATION_MODE:-false}"
-
-      # AI Assistant / ML Decision Support Service
-      ML_SERVICE_URL: "${ML_SERVICE_URL:-http://ai_assistant:8001}"
     volumes:
       - sapa_storage:/var/www/html/storage
       - sapa_sqlite:/var/www/html/database/sqlite
     depends_on:
       db:
-        condition: service_healthy
-        required: false
-      ai_assistant:
         condition: service_healthy
         required: false
     networks:
@@ -74,27 +68,6 @@ services:
       timeout: 5s
       retries: 3
       start_period: 25s
-
-  ai_assistant:
-    image: "${AI_IMAGE:-sapa-jarak-ai:latest}"
-    build:
-      context: ./ml_service
-      dockerfile: Dockerfile
-    container_name: sapa_jarak_ai
-    restart: unless-stopped
-    ports:
-      - "${ML_PORT:-8001}:8001"
-    environment:
-      PORT: 8001
-      HOST: 0.0.0.0
-    networks:
-      - sapa_network
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
-      interval: 15s
-      timeout: 5s
-      retries: 3
-      start_period: 15s
 
   db:
     image: mysql:8.0

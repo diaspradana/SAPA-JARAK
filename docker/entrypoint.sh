@@ -28,6 +28,7 @@ mkdir -p \
     storage/framework/cache/data \
     storage/logs \
     storage/app/public \
+    storage/app/private \
     bootstrap/cache \
     database
 

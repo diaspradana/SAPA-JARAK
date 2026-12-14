@@ -209,6 +209,8 @@ npm install
 
 > Jangan menjalankan `migrate:fresh` pada database yang berisi data. Jangan membagikan file `.env`.
 
+Di production, jalankan `php artisan db:seed --force` **satu kali** setelah migrasi untuk mengisi data master. Jangan jalankan ulang setelah data master diedit. Seeder demo hanya aktif pada environment `local` dan `testing`.
+
 Atur `upload_max_filesize` dan `post_max_size` minimal `12M` di `php.ini` untuk unggahan dokumen. Konfigurasi email (`MAIL_*`) dan WhatsApp gateway diisi di `.env` agar pengiriman digital dan OTP berfungsi.
 
 ### 3. Menjalankan
@@ -222,6 +224,11 @@ php artisan serve --host=127.0.0.1 --port=8000
 npm run dev
 ```
 Buka **http://localhost:3000**.
+
+**Terminal 3 (queue worker):**
+```
+php artisan queue:work
+```
 
 ### 4. Build Produksi
 ```
