@@ -20,7 +20,7 @@ Tidak ada fitur penetapan kelayakan otomatis, pengelolaan pengadaan, atau halama
 | `kasun` | Kepala Dusun | Antrean, detail, survei, dan pelengkapan data di dusun terdaftar |
 | `admin` | Pemerintah Desa | Dashboard, verifikasi, penerusan, rekap, data master, pengelolaan akun |
 
-`POST /api/auth/register` hanya membuat role `public`. Petugas mendaftar melalui `POST /api/auth/register-staff` menggunakan kode satu kali yang terikat pada role dan (untuk Kasun) dusun. Admin pertama dapat aktif langsung bila belum ada admin; pendaftaran petugas setelahnya berstatus `inactive` sampai diaktifkan admin. Kode dibuat melalui `php artisan app:issue-staff-invitation {admin|kasun}` atau panel admin.
+`POST /api/auth/register` hanya membuat role `public`. Administrator pertama mendaftar melalui `POST /api/auth/register-staff` tanpa kode dan langsung aktif. Pendaftaran administrator berikutnya memerlukan kode satu kali dari administrator aktif dan menunggu aktivasi. Akun Kasun hanya dibuat oleh administrator melalui dashboard dan ditautkan ke dusun. Kode admin dapat dibuat melalui `php artisan app:issue-staff-invitation admin` atau panel manajemen akun.
 
 Token warga berlaku 168 jam; token petugas berlaku 12 jam. Warga baru perlu memverifikasi nomor akun sebelum riwayat pengajuan tampil.
 

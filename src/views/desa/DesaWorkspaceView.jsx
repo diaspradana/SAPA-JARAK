@@ -6,7 +6,8 @@ import {
   Download,
   LayoutDashboard,
   RefreshCw,
-  Search
+  Search,
+  UsersRound
 } from 'lucide-react';
 import { apiClient } from '../../api/apiClient';
 import {
@@ -22,6 +23,7 @@ import StatusBadge from '../../components/common/StatusBadge';
 
 const DesaApplicationDetailView = lazy(() => import('./DesaApplicationDetailView'));
 const DesaMasterDataView = lazy(() => import('./DesaMasterDataView'));
+const DesaAccountManagementView = lazy(() => import('./DesaAccountManagementView'));
 
 const STATUS_OPTIONS = [
   'SURVEYED',
@@ -31,6 +33,17 @@ const STATUS_OPTIONS = [
   'FORWARDED',
   'REJECTED'
 ];
+const SECTION_STORAGE_KEY = 'sapa_jarak_desa_section_v1';
+const WORKSPACE_SECTIONS = ['dashboard', 'master', 'accounts'];
+
+function readWorkspaceSection() {
+  try {
+    const section = sessionStorage.getItem(SECTION_STORAGE_KEY);
+    return WORKSPACE_SECTIONS.includes(section) ? section : 'dashboard';
+  } catch {
+    return 'dashboard';
+  }
+}
 
 function formatDate(value) {
   if (!value) return 'Tanggal tidak tersedia';
@@ -44,7 +57,7 @@ export default function DesaWorkspaceView() {
   const { showToast } = useApp();
   const { hamlets } = useHamletOptions();
 
-  const [section, setSection] = useState('dashboard'); // 'dashboard' | 'master'
+  const [section, setSection] = useState(readWorkspaceSection);
   const [selectedId, setSelectedId] = useState(null);
 
   const [statusFilter, setStatusFilter] = useState('SURVEYED');
@@ -69,6 +82,14 @@ export default function DesaWorkspaceView() {
 
   const [reloadKey, setReloadKey] = useState(0);
   const reloadAll = useCallback(() => setReloadKey((value) => value + 1), []);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(SECTION_STORAGE_KEY, section);
+    } catch {
+      // Remembering the active workspace section is optional.
+    }
+  }, [section]);
 
   useEffect(() => {
     if (section !== 'dashboard' || selectedId !== null) return undefined;
@@ -219,12 +240,24 @@ export default function DesaWorkspaceView() {
           >
             <Database size={15} className="mr-1.5" /> Data Master
           </Button>
+          <Button
+            type="button"
+            variant={section === 'accounts' ? 'default' : 'outline'}
+            size="sm"
+            onClick={() => setSection('accounts')}
+          >
+            <UsersRound size={15} className="mr-1.5" /> Manajemen Akun
+          </Button>
         </div>
       </header>
 
       {section === 'master' ? (
         <Suspense fallback={<p className="p-4 text-sm text-muted-foreground" role="status">Memuat halaman data master...</p>}>
           <DesaMasterDataView onNotify={(message, type) => showToast(message, type || 'success')} />
+        </Suspense>
+      ) : section === 'accounts' ? (
+        <Suspense fallback={<p className="p-4 text-sm text-muted-foreground" role="status">Memuat manajemen akun...</p>}>
+          <DesaAccountManagementView onNotify={(message, type) => showToast(message, type || 'success')} />
         </Suspense>
       ) : (
         <>

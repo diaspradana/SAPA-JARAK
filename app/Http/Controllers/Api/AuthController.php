@@ -28,7 +28,7 @@ class AuthController extends Controller
             'success' => true,
             'data' => [
                 'has_existing_admin' => $hasExistingAdmin,
-                'requires_invitation_code' => true,
+                'requires_invitation_code' => $hasExistingAdmin,
                 'bootstrap_admin_available' => !$hasExistingAdmin,
             ],
         ]);
@@ -128,13 +128,13 @@ class AuthController extends Controller
 
         try {
             [$user, $isBootstrap] = DB::transaction(function () use ($validated, $role, $invitationCodes, $request): array {
+                $invitationCodes->lockRegistration();
+                $hasExistingAdmin = $invitationCodes->hasExistingAdmin();
                 $invitation = (string) ($validated['invitation_code'] ?? '');
-                $hamletId = $role === 'kasun' ? (int) $validated['hamlet_id'] : null;
-                if (!$invitationCodes->consume($invitation, $role, $hamletId)) {
+                if ($hasExistingAdmin && !$invitationCodes->consume($invitation, $role)) {
                     throw new InvalidStaffInvitationException();
                 }
 
-                $hasExistingAdmin = $invitationCodes->hasExistingAdmin();
                 $status = $hasExistingAdmin ? 'inactive' : 'active';
                 $user = $this->createUser([
                     'name' => $validated['name'],
@@ -213,6 +213,10 @@ class AuthController extends Controller
             ->first();
 
         if (!$user || !Hash::check($validated['password'], $user->password)) {
+            if ($user?->role === 'admin') {
+                $this->recordAccountActivity($request, $user, 'AUTH_LOGIN_FAILED');
+            }
+
             return response()->json([
                 'success' => false,
                 'message' => 'Kombinasi identitas dan kata sandi tidak cocok.',
@@ -221,12 +225,17 @@ class AuthController extends Controller
         }
 
         if ($user->status !== 'active') {
+            if ($user->role === 'admin') {
+                $this->recordAccountActivity($request, $user, 'AUTH_LOGIN_BLOCKED');
+            }
+
             return response()->json([
                 'success' => false,
                 'message' => 'Akun belum aktif.',
             ], 403);
         }
 
+        $this->recordAccountActivity($request, $user, 'AUTH_LOGIN_SUCCEEDED');
         $token = $this->issueToken(
             $user,
             $validated['device_name'] ?? 'sapa-jarak-client'
@@ -253,6 +262,7 @@ class AuthController extends Controller
 
     public function logout(Request $request)
     {
+        $this->recordAccountActivity($request, $request->user(), 'AUTH_LOGOUT');
         $token = $request->user()->currentAccessToken();
         if ($token instanceof PersonalAccessToken) {
             $token->delete();
@@ -266,6 +276,7 @@ class AuthController extends Controller
 
     public function logoutAll(Request $request)
     {
+        $this->recordAccountActivity($request, $request->user(), 'AUTH_LOGOUT_ALL');
         $request->user()->tokens()->delete();
 
         return response()->json([
@@ -292,6 +303,7 @@ class AuthController extends Controller
 
         $user->password = Hash::make($validated['new_password']);
         $user->save();
+        $this->recordAccountActivity($request, $user, 'PASSWORD_UPDATED');
 
         $currentToken = $user->currentAccessToken();
         if ($currentToken instanceof PersonalAccessToken) {
@@ -402,6 +414,23 @@ class AuthController extends Controller
                 'requested_role' => in_array($role, ['admin', 'kasun'], true) ? $role : 'invalid',
                 'outcome' => $outcome,
             ],
+            'ip_address' => $request->ip(),
+            'user_agent' => $request->userAgent(),
+        ]);
+    }
+
+    private function recordAccountActivity(Request $request, User $user, string $action): void
+    {
+        if ($user->role !== 'admin') {
+            return;
+        }
+
+        AuditLog::create([
+            'user_id' => $user->id,
+            'actor_name' => $user->name,
+            'action' => $action,
+            'entity_type' => User::class,
+            'entity_id' => $user->id,
             'ip_address' => $request->ip(),
             'user_agent' => $request->userAgent(),
         ]);

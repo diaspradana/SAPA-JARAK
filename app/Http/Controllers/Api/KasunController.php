@@ -11,6 +11,7 @@ use App\Http\Resources\KasunApplicationSummaryResource;
 use App\Models\Application;
 use App\Models\AuditLog;
 use App\Models\SurveyCriterion;
+use App\Models\Verification;
 use App\Policies\ApplicationPolicy;
 use App\Services\ExportService;
 use App\Services\VerificationService;
@@ -82,6 +83,56 @@ class KasunController extends Controller
                 'total' => (int) $counts->sum(),
                 'submitted' => (int) ($counts[ApplicationStatus::SUBMITTED->value] ?? 0),
                 'needs_completion' => (int) ($counts[ApplicationStatus::NEEDS_COMPLETION->value] ?? 0),
+            ],
+        ]);
+    }
+
+    public function surveyHistory(Request $request)
+    {
+        $user = $request->user();
+        abort_unless($user && $user->role === 'kasun', 403, 'Riwayat survei hanya dapat diakses akun Kasun.');
+        abort_unless($user->hamlet_id, 403, 'Akun Kasun belum memiliki wilayah dusun yang ditetapkan.');
+
+        $validated = $request->validate([
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+        ]);
+
+        $surveys = Verification::query()
+            ->with('application.beneficiary')
+            ->where('verifier_id', $user->id)
+            ->whereNotNull('surveyed_at')
+            ->whereHas('application', fn ($query) => $query->where('hamlet_id', $user->hamlet_id))
+            ->orderByDesc('surveyed_at')
+            ->orderByDesc('id')
+            ->paginate($validated['per_page'] ?? 15);
+
+        return response()->json([
+            'success' => true,
+            'data' => $surveys->getCollection()
+                ->map(function (Verification $verification) {
+                    $application = $verification->application;
+
+                    return [
+                        'id' => $verification->id,
+                        'application_id' => $application->id,
+                        'ticket_number' => $application->ticket_number,
+                        'assistance_type' => $application->assistance_type?->value,
+                        'assistance_type_label' => $application->assistance_type?->label(),
+                        'beneficiary_name' => $application->beneficiary?->name,
+                        'status' => $application->status?->value,
+                        'status_label' => $application->status?->label(),
+                        'recommendation' => $verification->recommendation?->value,
+                        'recommendation_label' => $verification->recommendation?->label(),
+                        'notes' => $verification->notes,
+                        'surveyed_at' => $verification->surveyed_at?->toISOString(),
+                    ];
+                })
+                ->values(),
+            'meta' => [
+                'current_page' => $surveys->currentPage(),
+                'last_page' => $surveys->lastPage(),
+                'per_page' => $surveys->perPage(),
+                'total' => $surveys->total(),
             ],
         ]);
     }

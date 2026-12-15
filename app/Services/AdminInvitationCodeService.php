@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Models\Setting;
-use App\Models\Hamlet;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -17,31 +16,34 @@ class AdminInvitationCodeService
         return User::query()->where('role', 'admin')->exists();
     }
 
+    public function lockRegistration(): void
+    {
+        Setting::query()->firstOrCreate(
+            ['key' => self::SETTING_KEY],
+            [
+                'value' => null,
+                'group' => 'security',
+                'type' => 'string',
+                'description' => 'Kode undangan administrator tersimpan dalam bentuk hash',
+            ]
+        );
+
+        Setting::query()
+            ->where('key', self::SETTING_KEY)
+            ->lockForUpdate()
+            ->first();
+    }
+
     /**
      * The plaintext is returned only once to the authenticated issuer.
      *
      * @return array{code: string, role: string, hamlet_id: ?int, expires_at: string}
      */
-    public function issue(string $role, int $expiresInHours = 24, ?int $hamletId = null): array
+    public function issue(string $role, int $expiresInHours = 24): array
     {
-        if (!in_array($role, ['admin', 'kasun'], true)) {
+        if ($role !== 'admin') {
             throw ValidationException::withMessages([
-                'role' => 'Role invitation tidak valid.',
-            ]);
-        }
-
-        if ($role === 'admin' && $hamletId !== null) {
-            throw ValidationException::withMessages([
-                'hamlet_id' => 'Undangan admin tidak dikaitkan dengan dusun.',
-            ]);
-        }
-
-        if ($role === 'kasun' && (
-            $hamletId === null
-            || !Hamlet::query()->whereKey($hamletId)->where('status', 'active')->exists()
-        )) {
-            throw ValidationException::withMessages([
-                'hamlet_id' => 'Undangan Kasun harus dikaitkan dengan dusun aktif.',
+                'role' => 'Kode undangan hanya digunakan untuk pendaftaran administrator.',
             ]);
         }
 
@@ -57,7 +59,7 @@ class AdminInvitationCodeService
             'version' => 1,
             'hash' => $this->hashCode($code),
             'role' => $role,
-            'hamlet_id' => $hamletId,
+            'hamlet_id' => null,
             'expires_at' => $expiresAt->toISOString(),
             'used_at' => null,
         ];
@@ -80,7 +82,7 @@ class AdminInvitationCodeService
         return [
             'code' => $code,
             'role' => $role,
-            'hamlet_id' => $hamletId,
+            'hamlet_id' => null,
             'expires_at' => $expiresAt->toISOString(),
         ];
     }

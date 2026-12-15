@@ -29,10 +29,10 @@ class StaffRegistrationRequest extends FormRequest
             'phone' => ['required', 'string', 'max:30', 'unique:users,phone'],
             'email' => ['nullable', 'email', 'max:191', 'unique:users,email'],
             'password' => ['required', 'string', 'min:8'],
-            'role' => ['required', Rule::in(['admin', 'kasun'])],
+            'role' => ['required', Rule::in(['admin'])],
             'invitation_code' => ['sometimes', 'nullable', 'string', 'max:64'],
             'hamlet_id' => [
-                Rule::requiredIf(fn (): bool => $this->input('role') === 'kasun'),
+                Rule::prohibitedIf(fn (): bool => $this->input('role') === 'admin'),
                 'nullable',
                 'integer',
                 Rule::exists('hamlets', 'id')->where('status', 'active'),

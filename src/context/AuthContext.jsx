@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { apiClient } from '../api/apiClient';
+import { defaultViewForRole } from '../routing/roleAccess';
 import { useUI } from './UIContext';
 
 const AuthContext = createContext(null);
@@ -42,7 +43,7 @@ function clearLegacyProfileStorage() {
 }
 
 export function AuthProvider({ children }) {
-  const { currentView, setCurrentView, setLoginRole, showToast } = useUI();
+  const { setCurrentView, hasStoredCurrentView, setLoginRole, showToast } = useUI();
   const [currentUser, setCurrentUser] = useState(null);
   const [authLoading, setAuthLoading] = useState(Boolean(apiClient.getToken()));
 
@@ -80,7 +81,10 @@ export function AuthProvider({ children }) {
     let active = true;
     apiClient.get('/auth/me')
       .then((payload) => {
-        if (active) setCurrentUser(mapAuthenticatedUser(payload.data));
+        if (!active) return;
+        const user = mapAuthenticatedUser(payload.data);
+        setCurrentUser(user);
+        if (!hasStoredCurrentView) setCurrentView(defaultViewForRole(user.role));
       })
       .catch((error) => {
         if (!active) return;
@@ -93,7 +97,7 @@ export function AuthProvider({ children }) {
     return () => {
       active = false;
     };
-  }, [handleUnauthorized, showToast]);
+  }, [handleUnauthorized, hasStoredCurrentView, setCurrentView, showToast]);
 
   const acceptAuthenticatedPayload = (payload) => {
     if (payload.data?.access_token) apiClient.setToken(payload.data.access_token);
@@ -142,8 +146,7 @@ export function AuthProvider({ children }) {
         phone: formData.phone,
         email: formData.email || null,
         password: formData.password,
-        role: formData.role,
-        hamlet_id: formData.role === 'kasun' ? formData.hamletId : null,
+        role: 'admin',
         invitation_code: formData.invitationCode || null
       }, { auth: false });
       if (payload.data?.access_token) {

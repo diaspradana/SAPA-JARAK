@@ -67,6 +67,7 @@ Route::prefix('auth')->group(function () {
 // Kasun (Surveyor & Verifikator Wilayah) - Dilindungi Sanctum & Peran Kasun
 Route::prefix('kasun')->middleware(['auth:sanctum', 'token.lifetime', 'role:kasun'])->group(function () {
     Route::get('/queue', [KasunController::class, 'queue']);
+    Route::get('/survey-history', [KasunController::class, 'surveyHistory']);
     Route::get('/reports/export', [KasunController::class, 'export']);
     Route::get('/survey-criteria', [KasunController::class, 'surveyCriteria']);
     Route::get('/applications/{id}', [KasunController::class, 'showApplication']);

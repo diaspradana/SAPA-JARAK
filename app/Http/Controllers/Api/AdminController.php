@@ -221,6 +221,14 @@ class AdminController extends Controller
             'address' => 'sometimes|required|string|max:255',
         ]);
 
+        $passwordChanged = !empty($validated['password']);
+        if ($passwordChanged && $user->id === $request->user()?->id) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Gunakan menu ubah kata sandi untuk mengganti kata sandi akun sendiri.',
+            ], 422);
+        }
+
         if ($category === 'admin' && $user->id === $request->user()?->id && ($validated['status'] ?? null) === 'inactive') {
             return response()->json([
                 'success' => false,
@@ -241,14 +249,21 @@ class AdminController extends Controller
         }
 
         $oldValues = $user->only(['name', 'email', 'phone', 'role', 'hamlet_id', 'status']);
+        $wasActive = $user->status === 'active';
         if (!empty($validated['password'])) {
             $user->password = Hash::make($validated['password']);
         }
         unset($validated['password']);
         $user->fill($validated);
         $user->save();
+        if ($passwordChanged || ($wasActive && $user->status === 'inactive')) {
+            $user->tokens()->delete();
+        }
         $this->syncKasunHamlet($user, $oldValues);
         $this->managedAccountAudit($request, 'USER_UPDATED', $user, $oldValues);
+        if ($passwordChanged) {
+            $this->managedAccountAudit($request, 'USER_PASSWORD_RESET', $user, $oldValues);
+        }
 
         return response()->json([
             'success' => true,
@@ -261,6 +276,12 @@ class AdminController extends Controller
     {
         $role = $this->managedAccountRole($request, $category);
         $user = User::where('role', $role)->findOrFail($id);
+        if (in_array($category, ['kasun', 'warga'], true) && $user->status !== 'inactive') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Hanya akun nonaktif yang dapat dihapus.',
+            ], 422);
+        }
         if ($user->id === $request->user()?->id) {
             return response()->json([
                 'success' => false,
@@ -272,6 +293,7 @@ class AdminController extends Controller
         $displayName = $user->name;
         $this->syncKasunHamlet($user, $oldValues, true);
         $this->managedAccountAudit($request, 'USER_DELETED', $user, $oldValues);
+        $user->tokens()->delete();
         $user->delete();
 
         return response()->json([
@@ -429,7 +451,7 @@ class AdminController extends Controller
             'email' => 'required|email|max:255|unique:users,email',
             'phone' => 'required|string|max:30|unique:users,phone',
             'password' => 'required|string|min:8',
-            'role' => 'required|in:admin,kasun,public',
+            'role' => ['required', Rule::in(['kasun', 'public'])],
             'hamlet_id' => [
                 'nullable',
                 'exists:hamlets,id',
@@ -495,7 +517,7 @@ class AdminController extends Controller
             'email' => ['sometimes', 'required', 'email', 'max:255', Rule::unique('users')->ignore($user->id)],
             'phone' => ['sometimes', 'required', 'string', 'max:30', Rule::unique('users')->ignore($user->id)],
             'password' => 'nullable|string|min:8',
-            'role' => 'sometimes|required|in:admin,kasun,public',
+            'role' => ['sometimes', 'required', Rule::in([$user->role])],
             'hamlet_id' => 'nullable|exists:hamlets,id',
             'status' => 'sometimes|required|in:active,inactive',
         ]);
@@ -506,7 +528,16 @@ class AdminController extends Controller
             'status' => $user->status,
         ];
 
-        if (!empty($validated['password'])) {
+        $passwordChanged = !empty($validated['password']);
+        if ($passwordChanged && $user->id === $request->user()?->id) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Gunakan menu ubah kata sandi untuk mengganti kata sandi akun sendiri.',
+            ], 422);
+        }
+
+        $wasActive = $user->status === 'active';
+        if ($passwordChanged) {
             $user->password = Hash::make($validated['password']);
         }
         unset($validated['password']);
@@ -518,6 +549,9 @@ class AdminController extends Controller
             $user->role = $role;
         }
         $user->save();
+        if ($passwordChanged || ($wasActive && $user->status === 'inactive')) {
+            $user->tokens()->delete();
+        }
 
         $newValues = [
             'role' => $user->role,
@@ -538,6 +572,18 @@ class AdminController extends Controller
             'ip_address' => $request->ip(),
             'user_agent' => $request->userAgent(),
         ]);
+        if ($passwordChanged) {
+            AuditLog::create([
+                'user_id' => $actor?->id,
+                'actor_name' => $actor?->name ?? 'Administrator',
+                'action' => 'USER_PASSWORD_RESET',
+                'entity_type' => User::class,
+                'entity_id' => $user->id,
+                'new_values' => ['role' => $user->role],
+                'ip_address' => $request->ip(),
+                'user_agent' => $request->userAgent(),
+            ]);
+        }
 
         return response()->json([
             'success' => true,
@@ -564,6 +610,7 @@ class AdminController extends Controller
 
         $oldValues = ['role' => $user->role, 'hamlet_id' => $user->hamlet_id];
 
+        $user->tokens()->delete();
         $user->delete();
 
         AuditLog::create([
@@ -761,20 +808,13 @@ class AdminController extends Controller
     public function regenerateInvitationCode(Request $request, AdminInvitationCodeService $invitationCodes)
     {
         $validated = $request->validate([
-            'role' => ['required', Rule::in(['admin', 'kasun'])],
+            'role' => ['required', Rule::in(['admin'])],
             'expires_in_hours' => ['sometimes', 'integer', 'min:1', 'max:168'],
-            'hamlet_id' => [
-                Rule::requiredIf(fn (): bool => $request->input('role') === 'kasun'),
-                Rule::prohibitedIf(fn (): bool => $request->input('role') === 'admin'),
-                'nullable',
-                'integer',
-                Rule::exists('hamlets', 'id')->where('status', 'active'),
-            ],
+            'hamlet_id' => ['prohibited'],
         ]);
         $info = $invitationCodes->issue(
             $validated['role'],
-            (int) ($validated['expires_in_hours'] ?? 24),
-            isset($validated['hamlet_id']) ? (int) $validated['hamlet_id'] : null
+            (int) ($validated['expires_in_hours'] ?? 24)
         );
 
         $actor = Auth::user();
@@ -1026,6 +1066,9 @@ class AdminController extends Controller
      */
     public function auditLogs(Request $request)
     {
+        $validated = $request->validate([
+            'user_role' => ['sometimes', 'string', Rule::in(['admin', 'kasun', 'public'])],
+        ]);
         $query = AuditLog::with([
             'user:id,name,role',
             'application:id,ticket_number,status,assistance_type',
@@ -1037,6 +1080,10 @@ class AdminController extends Controller
 
         if ($request->filled('user_id')) {
             $query->where('user_id', $request->user_id);
+        }
+
+        if (isset($validated['user_role'])) {
+            $query->whereHas('user', fn ($userQuery) => $userQuery->where('role', $validated['user_role']));
         }
 
         if ($request->filled('actor_name')) {
@@ -1070,11 +1117,11 @@ class AdminController extends Controller
         $perPage = min(100, max(5, (int) $request->get('per_page', 20)));
         $logs = $query->paginate($perPage);
 
-        // Stats summary for the dashboard
+        $statsQuery = clone $query;
         $stats = [
-            'total_logs' => AuditLog::count(),
-            'today_logs' => AuditLog::whereDate('created_at', Carbon::today())->count(),
-            'top_actions' => AuditLog::selectRaw('action, count(*) as count')
+            'total_logs' => (clone $statsQuery)->count(),
+            'today_logs' => (clone $statsQuery)->whereDate('created_at', Carbon::today())->count(),
+            'top_actions' => (clone $statsQuery)->reorder()->selectRaw('action, count(*) as count')
                 ->groupBy('action')
                 ->orderByDesc('count')
                 ->limit(5)

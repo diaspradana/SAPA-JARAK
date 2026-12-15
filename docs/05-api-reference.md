@@ -42,7 +42,7 @@ Semua endpoint portal warga menerapkan autentikasi/token lifetime dan middleware
 |---|---|---|
 | GET | `/api/auth/admin-registration-status` | Publik |
 | POST | `/api/auth/register` | Publik; selalu role warga |
-| POST | `/api/auth/register-staff` | Publik dengan kode undangan satu kali; role request hanya `admin`/`kasun` |
+| POST | `/api/auth/register-staff` | Pendaftaran administrator; admin pertama tanpa undangan, berikutnya wajib memakai undangan satu kali |
 | POST | `/api/auth/login` | Publik |
 | GET | `/api/auth/demo-accounts` | Hanya local/testing |
 | GET | `/api/auth/me` | Login |
@@ -54,6 +54,7 @@ Semua endpoint portal warga menerapkan autentikasi/token lifetime dan middleware
 | Method | Path | Kontrak ringkas |
 |---|---|---|
 | GET | `/api/kasun/queue?status=&per_page=` | `status` hanya `SUBMITTED`/`NEEDS_COMPLETION`; `per_page` 1–100; hasil terscope dusun |
+| GET | `/api/kasun/survey-history?per_page=` | Riwayat survei oleh akun Kasun saat ini, terscope dusun, terbaru dahulu; `per_page` 1–100 |
 | GET | `/api/kasun/applications/{id}` | Data detail dan metadata dokumen |
 | GET | `/api/kasun/survey-criteria?type=RTLH\|DISABILITAS` | Kriteria aktif dan terurut |
 | POST | `/api/kasun/applications/{id}/survey` | Multipart: `answers`, `notes`, `latitude`, `longitude`, `recommendation`, `status_note`, `photos[]` |
@@ -96,5 +97,7 @@ PDF pratinjau dapat menerima query `forward_target_id`. PDF final menerima `forw
 - `GET/PUT /api/admin/settings`; `GET/PUT /api/admin/settings/{key}`
 - `GET /api/admin/audit-logs` dan `GET /api/admin/audit-logs/{id}`
 - `/up` health endpoint Laravel.
+
+Kategori akun terkelola adalah `kasun`, `warga`, dan `admin`. Penghapusan akun `kasun` dan `warga` hanya diizinkan setelah akun dinonaktifkan; penghapusan akun lain tetap mengikuti otorisasi yang berlaku. Akun Kasun dibuat melalui endpoint admin; endpoint pendaftaran publik tidak menerima role Kasun. `POST /api/admin/invitation-code/regenerate` hanya menerbitkan kode untuk pendaftaran administrator. Daftar audit dapat difilter dengan `user_role=admin`.
 
 Tidak ada endpoint publik data agregat/data internal. Referensi ini tidak mendokumentasikan route pengelolaan internal sebagai fitur warga.

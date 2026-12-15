@@ -21,7 +21,7 @@ export default function WargaBerandaView() {
         </p>
       </header>
       <div className="grid gap-3 sm:grid-cols-3">
-        <Button type="button" size="lg" className="min-h-12 justify-start" onClick={() => setCurrentView('ajukan')}>
+        <Button type="button" size="lg" className="min-h-12 justify-start" onClick={() => openPortalView('ajukan')}>
           <PlusCircle size={17} className="mr-2" aria-hidden="true" /> Buat pengajuan
         </Button>
         <Button type="button" variant="outline" size="lg" className="min-h-12 justify-start" onClick={() => openPortalView('status')}>

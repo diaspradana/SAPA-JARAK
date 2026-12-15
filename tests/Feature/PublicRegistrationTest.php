@@ -227,14 +227,12 @@ class PublicRegistrationTest extends TestCase
             ->assertHeader('X-Content-Type-Options', 'nosniff');
     }
 
-    public function test_bootstrap_admin_registers_with_a_single_use_role_bound_invitation(): void
+    public function test_first_admin_registers_without_code_and_later_admins_require_a_single_use_invitation(): void
     {
-        $invitation = app(AdminInvitationCodeService::class)->issue('admin');
-
         $statusResponse = $this->getJson('/api/auth/admin-registration-status')
             ->assertOk()
             ->assertJsonPath('data.has_existing_admin', false)
-            ->assertJsonPath('data.requires_invitation_code', true)
+            ->assertJsonPath('data.requires_invitation_code', false)
             ->assertJsonPath('data.bootstrap_admin_available', true);
         $this->assertSame(
             ['has_existing_admin', 'requires_invitation_code', 'bootstrap_admin_available'],
@@ -250,7 +248,6 @@ class PublicRegistrationTest extends TestCase
             'email' => 'admin.pertama@jarak-kediri.desa.id',
             'password' => 'secret123',
             'role' => 'admin',
-            'invitation_code' => $invitation['code'],
         ]);
 
         $response->assertCreated()
@@ -267,10 +264,31 @@ class PublicRegistrationTest extends TestCase
             'email' => 'admin.kedua@jarak-kediri.desa.id',
             'password' => 'secret123',
             'role' => 'admin',
-            'invitation_code' => $invitation['code'],
         ])->assertUnprocessable()
             ->assertJsonPath('message', 'Kode undangan tidak valid.');
         $this->assertDatabaseMissing('users', ['phone' => '081234567899']);
+
+        $invitation = app(AdminInvitationCodeService::class)->issue('admin');
+        $this->postJson('/api/auth/register-staff', [
+            'name' => 'Admin Kedua',
+            'phone' => '081234567899',
+            'email' => 'admin.kedua@jarak-kediri.desa.id',
+            'password' => 'secret123',
+            'role' => 'admin',
+            'invitation_code' => $invitation['code'],
+        ])->assertCreated()
+            ->assertJsonPath('data.status', 'inactive')
+            ->assertJsonMissingPath('data.access_token');
+
+        $this->postJson('/api/auth/register-staff', [
+            'name' => 'Admin Ketiga',
+            'phone' => '081234567898',
+            'email' => 'admin.ketiga@jarak-kediri.desa.id',
+            'password' => 'secret123',
+            'role' => 'admin',
+            'invitation_code' => $invitation['code'],
+        ])->assertUnprocessable()
+            ->assertJsonPath('message', 'Kode undangan tidak valid.');
 
         $this->getJson('/api/auth/admin-registration-status')
             ->assertOk()
@@ -279,47 +297,21 @@ class PublicRegistrationTest extends TestCase
             ->assertJsonPath('data.bootstrap_admin_available', false);
     }
 
-    public function test_staff_account_registered_after_bootstrap_admin_waits_for_activation(): void
+    public function test_kasun_cannot_self_register_as_public_staff(): void
     {
         $this->createAdminUser();
         $hamlet = $this->createExistingLocation();
-        $otherHamlet = Hamlet::create([
-            'name' => 'Dusun Undangan Lain',
-            'code' => 'DUL',
-            'status' => 'active',
-        ]);
-        $invitation = app(AdminInvitationCodeService::class)->issue('kasun', 24, $hamlet->id);
 
         $this->postJson('/api/auth/register-staff', [
-            'name' => 'Kasun Salah Dusun',
-            'phone' => '081234567897',
-            'email' => 'kasun.salah@jarak-kediri.desa.id',
-            'password' => 'secret123',
-            'role' => 'kasun',
-            'hamlet_id' => $otherHamlet->id,
-            'invitation_code' => $invitation['code'],
-        ])->assertUnprocessable()
-            ->assertJsonPath('message', 'Kode undangan tidak valid.');
-        $this->assertDatabaseMissing('users', ['phone' => '081234567897']);
-
-        $response = $this->postJson('/api/auth/register-staff', [
             'name' => 'Kasun Baru',
             'phone' => '081234567898',
             'email' => 'kasun.baru@jarak-kediri.desa.id',
             'password' => 'secret123',
             'role' => 'kasun',
             'hamlet_id' => $hamlet->id,
-            'invitation_code' => $invitation['code'],
-        ]);
-
-        $response->assertCreated()
-            ->assertJsonPath('data.status', 'inactive')
-            ->assertJsonMissingPath('data.access_token');
-        $this->assertDatabaseHas('users', [
-            'phone' => '081234567898',
-            'role' => 'kasun',
-            'status' => 'inactive',
-        ]);
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors(['role']);
+        $this->assertDatabaseMissing('users', ['phone' => '081234567898']);
     }
 
     public function test_staff_registration_rejects_an_invalid_invitation_with_a_generic_response(): void
@@ -359,29 +351,37 @@ class PublicRegistrationTest extends TestCase
         $this->assertDatabaseMissing('users', ['phone' => '081234567894']);
     }
 
-    public function test_invitation_code_cannot_be_used_for_a_different_role(): void
+    public function test_kasun_invitation_codes_are_not_issued(): void
     {
-        $hamlet = $this->createExistingLocation();
-        $invitation = app(AdminInvitationCodeService::class)->issue('kasun', 24, $hamlet->id);
+        $this->expectException(\Illuminate\Validation\ValidationException::class);
+        app(AdminInvitationCodeService::class)->issue('kasun');
+    }
 
-        $response = $this->postJson('/api/auth/register-staff', [
-            'name' => 'Admin Desa',
-            'phone' => '081234567892',
-            'email' => 'admin.baru@jarak-kediri.desa.id',
-            'password' => 'secret123',
-            'role' => 'admin',
-            'invitation_code' => $invitation['code'],
+    public function test_admin_login_and_logout_are_recorded_in_audit_logs(): void
+    {
+        $admin = $this->createAdminUser();
+
+        $login = $this->postJson('/api/auth/login', [
+            'login' => $admin->phone,
+            'password' => 'password',
+        ])->assertOk();
+        $token = $login->json('data.access_token');
+
+        $this->withToken($token)->postJson('/api/auth/logout')->assertOk();
+
+        $this->assertDatabaseHas('audit_logs', [
+            'user_id' => $admin->id,
+            'action' => 'AUTH_LOGIN_SUCCEEDED',
         ]);
-
-        $response->assertUnprocessable()
-            ->assertJsonPath('message', 'Kode undangan tidak valid.');
-        $this->assertDatabaseMissing('users', ['phone' => '081234567892']);
+        $this->assertDatabaseHas('audit_logs', [
+            'user_id' => $admin->id,
+            'action' => 'AUTH_LOGOUT',
+        ]);
     }
 
     public function test_admin_can_view_and_regenerate_random_invitation_code(): void
     {
         $admin = $this->createAdminUser();
-        $hamlet = $this->createExistingLocation();
         Sanctum::actingAs($admin, ['role:admin']);
 
         $initial = $this->getJson('/api/admin/invitation-code')
@@ -391,22 +391,21 @@ class PublicRegistrationTest extends TestCase
             ->assertJsonMissingPath('data.code');
 
         $regenerated = $this->postJson('/api/admin/invitation-code/regenerate', [
-            'role' => 'kasun',
-            'hamlet_id' => $hamlet->id,
+            'role' => 'admin',
         ])
             ->assertOk();
 
         $newCode = $regenerated->json('data.code');
         $this->assertMatchesRegularExpression('/^STAFF-[A-Z0-9]{4}-[A-Z0-9]{4}$/', $newCode);
-        $this->assertSame('kasun', $regenerated->json('data.role'));
-        $this->assertSame($hamlet->id, $regenerated->json('data.hamlet_id'));
+        $this->assertSame('admin', $regenerated->json('data.role'));
+        $this->assertNull($regenerated->json('data.hamlet_id'));
         $this->assertNotSame($newCode, Setting::where('key', AdminInvitationCodeService::SETTING_KEY)->value('value'));
 
         $this->getJson('/api/admin/invitation-code')
             ->assertOk()
             ->assertJsonMissingPath('data.code')
-            ->assertJsonPath('data.invitation.role', 'kasun')
-            ->assertJsonPath('data.invitation.hamlet_id', $hamlet->id)
+            ->assertJsonPath('data.invitation.role', 'admin')
+            ->assertJsonPath('data.invitation.hamlet_id', null)
             ->assertJsonPath('data.invitation.active', true);
 
         $this->getJson('/api/admin/settings')

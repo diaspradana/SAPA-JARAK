@@ -8,8 +8,9 @@ Bahasa sederhana untuk Pemerintah Desa, Kasun, dan warga.
 
 1. Buka alamat aplikasi resmi dan masuk dengan nomor telepon/email serta kata sandi.
 2. Role `admin` ditampilkan sebagai **Pemerintah Desa**.
-3. Petugas baru mendaftar memakai kode undangan satu kali. Admin pertama aktif langsung bila belum ada admin; petugas berikutnya menunggu aktivasi admin.
-4. Admin menerbitkan undangan lewat menu pengaturan akun atau perintah server yang ada di [panduan deployment](./07-setup-and-deployment-guide.md). Kirim kode melalui jalur aman dan jangan menaruhnya di dokumen umum.
+3. Admin pertama mendaftar tanpa kode undangan bila belum ada akun admin. Pendaftaran admin berikutnya memakai kode undangan dan menunggu aktivasi.
+4. Kelola akun melalui menu **Manajemen Akun**: buat/nonaktifkan akun Kasun, kelola akun warga termasuk mengganti password atas permintaan warga, terbitkan kode undangan admin, dan lihat log aktivitas petugas desa.
+5. Kasun hanya didaftarkan langsung oleh admin dan dikaitkan dengan dusun. Kode undangan admin ditampilkan satu kali; kirim melalui jalur aman dan jangan menaruhnya di dokumen umum.
 
 ### Memeriksa dan memutuskan pengajuan
 

@@ -9,6 +9,28 @@ import {
 const UIContext = createContext(null);
 const STORAGE_KEY_THEME = 'sapa_jarak_theme_v1';
 const STORAGE_KEY_LOWBW = 'sapa_jarak_lowbw_v1';
+const STORAGE_KEY_CURRENT_VIEW = 'sapa_jarak_current_view_v1';
+const STORAGE_KEY_WARGA_VIEW = 'sapa_jarak_warga_view_v1';
+const CURRENT_VIEWS = ['home', 'login', 'register', 'register_staff', 'ajukan', 'lacak', 'kasun_dashboard', 'desa_dashboard', 'warga_dashboard'];
+const WARGA_VIEWS = ['beranda', 'ajukan', 'status', 'riwayat', 'notifikasi', 'profil'];
+
+function readSessionChoice(key, choices, fallback) {
+  try {
+    const saved = sessionStorage.getItem(key);
+    return choices.includes(saved) ? saved : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function hasSavedCurrentView() {
+  try {
+    const saved = sessionStorage.getItem(STORAGE_KEY_CURRENT_VIEW);
+    return CURRENT_VIEWS.includes(saved) && saved !== 'home';
+  } catch {
+    return false;
+  }
+}
 
 export function UIProvider({ children }) {
   const [theme, setTheme] = useState(() => {
@@ -27,8 +49,9 @@ export function UIProvider({ children }) {
       return false;
     }
   });
-  const [currentView, setCurrentView] = useState('home');
-  const [wargaView, setWargaView] = useState('beranda');
+  const [currentView, setCurrentView] = useState(() => readSessionChoice(STORAGE_KEY_CURRENT_VIEW, CURRENT_VIEWS, 'home'));
+  const [wargaView, setWargaView] = useState(() => readSessionChoice(STORAGE_KEY_WARGA_VIEW, WARGA_VIEWS, 'beranda'));
+  const [hasStoredCurrentView] = useState(hasSavedCurrentView);
   const [activeTicketNumber, setActiveTicketNumber] = useState(null);
   const [toastMessage, setToastMessage] = useState(null);
   const [isNotifDrawerOpen, setIsNotifDrawerOpen] = useState(false);
@@ -51,6 +74,15 @@ export function UIProvider({ children }) {
       // Low-bandwidth preference is optional when browser storage is unavailable.
     }
   }, [lowBandwidthMode]);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem(STORAGE_KEY_CURRENT_VIEW, currentView);
+      sessionStorage.setItem(STORAGE_KEY_WARGA_VIEW, wargaView);
+    } catch {
+      // Session navigation is optional when browser storage is unavailable.
+    }
+  }, [currentView, wargaView]);
 
   useEffect(() => {
     const clearUserUiState = () => {
@@ -87,6 +119,7 @@ export function UIProvider({ children }) {
     setLowBandwidthMode,
     currentView,
     setCurrentView,
+    hasStoredCurrentView,
     wargaView,
     setWargaView,
     activeTicketNumber,

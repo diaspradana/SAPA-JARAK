@@ -21,7 +21,7 @@ Cabang yang dapat terjadi: `NEEDS_COMPLETION` dan `REJECTED`. Nomor tiket mengik
 | `kasun` | Kepala Dusun | Antrean dan survei di dusun yang ditugaskan |
 | `admin` | Pemerintah Desa | Verifikasi, penerusan, laporan internal, data master, serta akun petugas |
 
-Pendaftaran `/api/auth/register` hanya membuat akun `public`. Akun `admin` dan `kasun` dibuat melalui `/api/auth/register-staff` dengan kode undangan satu kali. Admin pertama menjadi aktif; pendaftar petugas berikutnya berstatus `inactive` sampai diaktifkan admin. Rincian ada di [panduan deploy](docs/07-setup-and-deployment-guide.md).
+Pendaftaran `/api/auth/register` hanya membuat akun `public`. Administrator pertama mendaftar melalui `/api/auth/register-staff` tanpa kode undangan; pendaftaran administrator berikutnya memerlukan kode sekali pakai dan menunggu aktivasi. Akun Kasun hanya dapat dibuat oleh administrator melalui dashboard. Rincian ada di [panduan deploy](docs/07-setup-and-deployment-guide.md).
 
 ## Keamanan dan privasi
 

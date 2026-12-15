@@ -60,22 +60,16 @@ Sebelum langkah ini, pastikan backup kosong/baru, host dan port tidak berbentura
    Seeder mengisi dusun, checklist awal, syarat dokumen, target dinas placeholder, dan settings. Seeder demo hanya dijalankan untuk `local`/`testing`. Jangan jalankan ulang seeder production setelah data master diubah.
 
 5. Isi data master dan setting surat sebelum digunakan: dinas dan email yang sudah dikonfirmasi; checklist; dokumen; `letter.number_format`, `letter.header_name`, `letter.signatory_name`, dan `letter.signatory_title`. Nilai awal beberapa setting adalah placeholder.
-6. Buat undangan admin pertama dengan masa berlaku terbatas:
+6. Daftarkan administrator pertama tanpa kode undangan melalui halaman **Daftar petugas** (`POST /api/auth/register-staff`) dengan role `admin`, nama, nomor telepon, dan kata sandi. Bila belum ada admin, akun pertama akan aktif dan menerima token. Periksa `GET /api/auth/admin-registration-status` sebelum bootstrap.
+
+7. Admin aktif menerbitkan kode untuk administrator berikutnya dari **Dashboard → Manajemen Akun → Kode Undangan** atau melalui perintah:
 
    ```sh
    docker compose exec app php artisan app:issue-staff-invitation admin --expires-in-hours=24
    ```
 
-   Kode plaintext hanya ditampilkan sekali. Sampaikan melalui saluran aman kepada admin yang ditunjuk. Jangan simpan di log atau dokumentasi. Kode disimpan sebagai hash dalam setting database `admin_registration_code`; tidak ada variabel environment `ADMIN_REGISTRATION_CODE`.
-7. Admin pertama mendaftar pada halaman pendaftaran petugas (`POST /api/auth/register-staff`) dengan role `admin`, kode undangan, nama, nomor telepon, dan kata sandi. Bila belum ada admin, akun pertama akan aktif dan menerima token. Periksa `GET /api/auth/admin-registration-status` sebelum bootstrap.
-8. Admin yang sudah aktif menerbitkan kode Kasun dari panel admin atau perintah:
-
-   ```sh
-   docker compose exec app php artisan app:issue-staff-invitation kasun --hamlet-id=<ID_DUSUN> --expires-in-hours=24
-   ```
-
-   Pendaftaran petugas berikutnya berstatus `inactive`; admin harus mengaktifkannya dari pengelolaan akun.
-9. Verifikasi HTTPS, `/up`, login, worker, SMTP, dan gateway WhatsApp dengan nomor/tujuan uji yang disetujui. Jangan kirim pesan uji ke warga tanpa persetujuan operasional.
+   Kode plaintext hanya ditampilkan sekali. Sampaikan melalui saluran aman; kode disimpan sebagai hash dalam setting `admin_registration_code`. Pendaftar administrator berikutnya berstatus `inactive` sampai diaktifkan dari manajemen akun. Akun Kasun dibuat langsung oleh admin melalui **Manajemen Akun → Akun Kasun**; tidak menggunakan kode undangan.
+8. Verifikasi HTTPS, `/up`, login, worker, SMTP, dan gateway WhatsApp dengan nomor/tujuan uji yang disetujui. Jangan kirim pesan uji ke warga tanpa persetujuan operasional.
 
 ## 3. Email, OTP, dan model percobaan ulang
 

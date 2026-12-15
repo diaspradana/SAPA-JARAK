@@ -213,29 +213,15 @@ class WorkflowModelsAndSeedersTest extends TestCase
         }
     }
 
-    public function test_invitation_codes_for_kasun_are_bound_to_an_active_hamlet(): void
+    public function test_invitation_codes_are_not_available_for_kasun_registration(): void
     {
-        User::query()->forceCreate([
-            'name' => 'Admin Uji',
-            'phone' => '080000000003',
-            'password' => 'password',
-            'role' => 'admin',
-        ]);
-        $firstHamlet = Hamlet::create([
-            'name' => 'Dusun Undangan',
-            'code' => 'UND',
-            'status' => 'active',
-        ]);
-        $secondHamlet = Hamlet::create([
-            'name' => 'Dusun Lain',
-            'code' => 'LAIN',
-            'status' => 'active',
-        ]);
         $service = app(AdminInvitationCodeService::class);
-        $invitation = $service->issue('kasun', 24, $firstHamlet->id);
-
-        $this->assertFalse($service->consume($invitation['code'], 'kasun', $secondHamlet->id));
-        $this->assertTrue($service->consume($invitation['code'], 'kasun', $firstHamlet->id));
+        try {
+            $service->issue('kasun');
+            $this->fail('Kasun accounts must be created by an administrator, not by invitation registration.');
+        } catch (\Illuminate\Validation\ValidationException $exception) {
+            $this->assertArrayHasKey('role', $exception->errors());
+        }
     }
 
     private function makeWorkflowRecords(): array

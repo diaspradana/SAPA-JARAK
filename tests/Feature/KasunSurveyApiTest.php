@@ -54,6 +54,7 @@ class KasunSurveyApiTest extends TestCase
         $foreignApplication = $this->makeApplication($this->otherHamlet);
 
         $this->getJson('/api/kasun/queue')->assertUnauthorized();
+        $this->getJson('/api/kasun/survey-history')->assertUnauthorized();
         $this->getJson("/api/kasun/applications/{$application->id}")->assertUnauthorized();
 
         $desa = $this->makeUser('admin', $this->assignedHamlet);
@@ -69,6 +70,43 @@ class KasunSurveyApiTest extends TestCase
         $this->postJson("/api/kasun/applications/{$foreignApplication->id}/complete-data", [
             'documents' => ['JENIS_RAHASIA' => []],
         ])->assertForbidden();
+    }
+
+    public function test_survey_history_is_scoped_to_the_kasun_and_assigned_hamlet(): void
+    {
+        $assignedApplication = $this->makeApplication($this->assignedHamlet);
+        Sanctum::actingAs($this->kasun);
+        $this->submitSurvey($assignedApplication, [
+            'recommendation' => 'PERLU_DILENGKAPI',
+            'status_note' => 'Mohon lengkapi data alamat.',
+            'notes' => 'Perlu melengkapi data alamat.',
+        ])->assertOk();
+        $verification = $assignedApplication->verifications()->firstOrFail();
+        $this->assertSame($this->kasun->id, $verification->verifier_id);
+        $this->assertNotNull($verification->surveyed_at);
+
+        $otherKasun = $this->makeUser('kasun', $this->otherHamlet);
+        $foreignApplication = $this->makeApplication($this->otherHamlet);
+        Sanctum::actingAs($otherKasun);
+        $this->submitSurvey($foreignApplication)->assertOk();
+
+        Sanctum::actingAs($this->kasun);
+        $response = $this->getJson('/api/kasun/survey-history?per_page=1')
+            ->assertOk()
+            ->assertJsonPath('meta.total', 1)
+            ->assertJsonPath('meta.per_page', 1)
+            ->assertJsonPath('data.0.application_id', $assignedApplication->id)
+            ->assertJsonPath('data.0.ticket_number', $assignedApplication->ticket_number)
+            ->assertJsonPath('data.0.recommendation_label', 'Perlu dilengkapi')
+            ->assertJsonPath('data.0.notes', 'Perlu melengkapi data alamat.');
+
+        $this->assertSame(
+            [$assignedApplication->id],
+            array_column($response->json('data'), 'application_id')
+        );
+        $this->getJson('/api/kasun/survey-history?per_page=0')
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors(['per_page']);
     }
 
     public function test_queue_is_scoped_filtered_paginated_and_masks_nik(): void

@@ -13,6 +13,7 @@ import WargaStatusPengajuanView from './WargaStatusPengajuanView';
 import WargaRiwayatView from './WargaRiwayatView';
 import WargaNotifikasiView from './WargaNotifikasiView';
 import WargaProfilView from './WargaProfilView';
+import SubmissionWizardView from '../public/SubmissionWizardView';
 
 const NAV_ITEMS = [
   { id: 'beranda', label: 'Beranda', icon: Home },
@@ -27,10 +28,6 @@ export default function WargaDashboardLayout() {
   const { currentUser, wargaView, setWargaView, setCurrentView } = useApp();
 
   const navigate = (view) => {
-    if (view === 'ajukan') {
-      setCurrentView('ajukan');
-      return;
-    }
     setWargaView(view);
     setCurrentView('warga_dashboard');
   };
@@ -45,6 +42,7 @@ export default function WargaDashboardLayout() {
     }
 
     switch (wargaView) {
+      case 'ajukan': return <SubmissionWizardView />;
       case 'status': return <WargaStatusPengajuanView />;
       case 'riwayat': return <WargaRiwayatView />;
       case 'notifikasi': return <WargaNotifikasiView />;

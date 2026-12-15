@@ -1,14 +1,24 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight, RefreshCw } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ClipboardList, RefreshCw } from 'lucide-react';
 import { apiClient } from '../../api/apiClient';
 import { APPLICATION_STATUSES, ASSISTANCE_TYPES } from '../../data/applicationConstants';
 import { useApp } from '../../context/AppContext';
 import { Button } from '../../components/ui/button';
+import StatusBadge from '../../components/common/StatusBadge';
 import KasunApplicationDetailView from './KasunApplicationDetailView';
 import KasunSurveyView from './KasunSurveyView';
 import KasunCompleteDataView from './KasunCompleteDataView';
 
 const QUEUE_STATUSES = ['SUBMITTED', 'NEEDS_COMPLETION'];
+const KASUN_VIEW_STORAGE_KEY = 'sapa_jarak_kasun_view_v1';
+
+function readKasunView() {
+  try {
+    return sessionStorage.getItem(KASUN_VIEW_STORAGE_KEY) === 'history' ? 'history' : 'queue';
+  } catch {
+    return 'queue';
+  }
+}
 
 function formatDate(value) {
   if (!value) return 'Tanggal tidak tersedia';
@@ -27,7 +37,7 @@ function statusMessage(error) {
 
 export default function KasunDashboardView() {
   const { showToast } = useApp();
-  const [mode, setMode] = useState('queue');
+  const [mode, setMode] = useState(readKasunView);
   const [selectedId, setSelectedId] = useState(null);
   const [assistanceType, setAssistanceType] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -38,10 +48,25 @@ export default function KasunDashboardView() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
+  const [surveys, setSurveys] = useState([]);
+  const [historyMeta, setHistoryMeta] = useState({ current_page: 1, last_page: 1, per_page: 15, total: 0 });
+  const [historyPage, setHistoryPage] = useState(1);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState('');
+  const [historyReloadKey, setHistoryReloadKey] = useState(0);
 
   const reloadQueue = useCallback(() => setReloadKey((value) => value + 1), []);
 
   useEffect(() => {
+    try {
+      sessionStorage.setItem(KASUN_VIEW_STORAGE_KEY, mode === 'history' ? 'history' : 'queue');
+    } catch {
+      // Remembering the active Kasun page is optional.
+    }
+  }, [mode]);
+
+  useEffect(() => {
+    if (mode === 'history') return undefined;
     let active = true;
     setLoading(true);
     setError('');
@@ -63,7 +88,28 @@ export default function KasunDashboardView() {
       });
 
     return () => { active = false; };
-  }, [page, statusFilter, reloadKey]);
+  }, [mode, page, statusFilter, reloadKey]);
+
+  useEffect(() => {
+    if (mode !== 'history') return undefined;
+    let active = true;
+    setHistoryLoading(true);
+    setHistoryError('');
+    apiClient.get(`/kasun/survey-history?page=${historyPage}&per_page=15`)
+      .then((payload) => {
+        if (!active) return;
+        setSurveys(Array.isArray(payload.data) ? payload.data : []);
+        setHistoryMeta(payload.meta || { current_page: historyPage, last_page: 1, per_page: 15, total: 0 });
+      })
+      .catch((requestError) => {
+        if (active) setHistoryError(requestError.message || 'Riwayat survei gagal dimuat.');
+      })
+      .finally(() => {
+        if (active) setHistoryLoading(false);
+      });
+
+    return () => { active = false; };
+  }, [mode, historyPage, historyReloadKey]);
 
   const openDetail = (applicationId) => {
     setSelectedId(applicationId);
@@ -129,6 +175,88 @@ export default function KasunDashboardView() {
     );
   }
 
+  if (mode === 'history') {
+    return (
+      <section className="mx-auto max-w-6xl space-y-5 px-4 py-6 sm:px-6">
+        <header className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <p className="text-sm font-semibold text-emerald-800 dark:text-emerald-300">Ruang kerja Kasun</p>
+            <h1 className="mt-1 text-2xl font-bold text-foreground">Riwayat survei</h1>
+            <p className="mt-1 text-sm text-muted-foreground">Hasil survei yang pernah Anda lakukan di dusun tugas Anda.</p>
+          </div>
+          <div className="flex gap-2">
+            <Button type="button" variant="outline" size="lg" onClick={() => setMode('queue')}>
+              Kembali ke antrean
+            </Button>
+            <Button type="button" variant="outline" size="lg" onClick={() => setHistoryReloadKey((value) => value + 1)} disabled={historyLoading}>
+              <RefreshCw size={16} className="mr-2" aria-hidden="true" /> Muat ulang
+            </Button>
+          </div>
+        </header>
+
+        {historyLoading && <p role="status" className="text-sm text-muted-foreground">Memuat riwayat survei...</p>}
+        {historyError && (
+          <div className="rounded-lg border border-destructive/50 p-4" role="alert">
+            <p className="text-sm">{historyError}</p>
+            <Button type="button" variant="outline" size="lg" className="mt-3" onClick={() => setHistoryReloadKey((value) => value + 1)}>Coba lagi</Button>
+          </div>
+        )}
+        {!historyLoading && !historyError && surveys.length === 0 && (
+          <p className="rounded-lg bg-muted/40 p-4 text-sm text-muted-foreground">Belum ada riwayat survei.</p>
+        )}
+        {!historyLoading && !historyError && surveys.length > 0 && (
+          <>
+            <ul className="grid gap-3">
+              {surveys.map((survey) => (
+                <li key={survey.id} className="rounded-xl border border-border bg-card p-4 shadow-sm">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="break-all font-bold text-foreground">{survey.ticket_number}</p>
+                      <p className="mt-1 text-sm text-foreground">
+                        {survey.assistance_type_label || survey.assistance_type}
+                        {survey.beneficiary_name ? ` · ${survey.beneficiary_name}` : ''}
+                      </p>
+                      <p className="mt-1 text-xs text-muted-foreground">Disurvei {formatDate(survey.surveyed_at)}</p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded-full border border-border px-2.5 py-1 text-xs font-semibold text-foreground">
+                        {survey.recommendation_label || survey.recommendation || 'Hasil tidak tersedia'}
+                      </span>
+                      <StatusBadge status={survey.status} label={survey.status_label} />
+                    </div>
+                  </div>
+                  {survey.notes && <p className="mt-3 whitespace-pre-wrap text-sm text-muted-foreground">{survey.notes}</p>}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="mt-3"
+                    onClick={() => openDetail(survey.application_id)}
+                  >
+                    Lihat pengajuan
+                  </Button>
+                </li>
+              ))}
+            </ul>
+            <nav className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4" aria-label="Paginasi riwayat survei">
+              <p className="text-sm text-muted-foreground">
+                Menampilkan {(historyPage - 1) * historyMeta.per_page + 1}–{Math.min(historyPage * historyMeta.per_page, historyMeta.total)} dari {historyMeta.total}
+              </p>
+              <div className="flex gap-2">
+                <Button type="button" variant="outline" size="lg" onClick={() => setHistoryPage((value) => Math.max(1, value - 1))} disabled={historyLoading || historyPage <= 1}>
+                  <ChevronLeft size={16} className="mr-1" aria-hidden="true" /> Sebelumnya
+                </Button>
+                <Button type="button" variant="outline" size="lg" onClick={() => setHistoryPage((value) => Math.min(historyMeta.last_page, value + 1))} disabled={historyLoading || historyPage >= historyMeta.last_page}>
+                  Berikutnya <ChevronRight size={16} className="ml-1" aria-hidden="true" />
+                </Button>
+              </div>
+            </nav>
+          </>
+        )}
+      </section>
+    );
+  }
+
   const startIndex = meta.total === 0 ? 0 : (meta.current_page - 1) * meta.per_page + 1;
   const endIndex = Math.min(meta.current_page * meta.per_page, meta.total);
 
@@ -140,9 +268,14 @@ export default function KasunDashboardView() {
           <h1 className="mt-1 text-2xl font-bold text-foreground">Antrean pengajuan</h1>
           <p className="mt-1 text-sm text-muted-foreground">Daftar pengajuan untuk dusun yang ditugaskan kepada Anda.</p>
         </div>
-        <Button type="button" variant="outline" size="lg" onClick={reloadQueue} disabled={loading}>
-          <RefreshCw size={16} className="mr-2" aria-hidden="true" /> Muat ulang
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button type="button" variant="outline" size="lg" onClick={() => setMode('history')}>
+            <ClipboardList size={16} className="mr-2" aria-hidden="true" /> Riwayat survei
+          </Button>
+          <Button type="button" variant="outline" size="lg" onClick={reloadQueue} disabled={loading}>
+            <RefreshCw size={16} className="mr-2" aria-hidden="true" /> Muat ulang
+          </Button>
+        </div>
       </header>
 
       <div className="grid gap-3 sm:grid-cols-3">
