@@ -15,7 +15,6 @@ class Verification extends Model
     protected $fillable = [
         'application_id',
         'verifier_id',
-        'verification_level',
         'latitude',
         'longitude',
         'answers',
@@ -23,12 +22,6 @@ class Verification extends Model
         'notes',
         'verified_at',
         'surveyed_at',
-    ];
-
-    protected $hidden = [
-        'parameters_checklist',
-        'calculated_score',
-        'signature_svg',
     ];
 
     protected $casts = [

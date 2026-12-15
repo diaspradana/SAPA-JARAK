@@ -40,28 +40,9 @@ class ServerDemoDataTest extends TestCase
         ])->count());
     }
 
-    public function test_legacy_kasun_survey_schedule_endpoint_returns_gone_without_changing_data(): void
+    public function test_removed_kasun_schedule_route_returns_not_found(): void
     {
-        $this->seed(DatabaseSeeder::class);
-        $kasun = User::where('phone', '081234567801')->firstOrFail();
-        $application = Application::where('hamlet_id', $kasun->hamlet_id)->firstOrFail();
-        $otherHamletApplication = Application::where('hamlet_id', '!=', $kasun->hamlet_id)->firstOrFail();
-
-        $this->actingAs($kasun, 'sanctum')
-            ->putJson("/api/kasun/applications/{$application->id}/schedule", [
-                'scheduled_at' => '2026-10-12 09:00:00',
-            ])
-            ->assertStatus(410)
-            ->assertJsonPath('success', false);
-
-        $this->assertDatabaseHas('applications', [
-            'id' => $application->id,
-            'survey_scheduled_at' => null,
-        ]);
-
-        $this->putJson("/api/kasun/applications/{$otherHamletApplication->id}/schedule", [
-            'scheduled_at' => '2026-10-13 09:00:00',
-        ])->assertStatus(410);
+        $this->putJson('/api/kasun/applications/1/schedule')->assertNotFound();
     }
 
     public function test_warga_profile_and_password_changes_are_saved_to_the_server(): void

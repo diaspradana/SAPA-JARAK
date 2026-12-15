@@ -33,14 +33,6 @@ class Application extends Model
         'longitude',
         'submitted_at',
         'verified_at',
-        'survey_scheduled_at',
-    ];
-
-    protected $hidden = [
-        'priority_score',
-        'urgency_level',
-        'approved_at',
-        'completed_at',
     ];
 
     protected $casts = [
@@ -49,7 +41,6 @@ class Application extends Model
         'is_on_behalf' => 'boolean',
         'submitted_at' => 'datetime',
         'verified_at' => 'datetime',
-        'survey_scheduled_at' => 'datetime',
         'assistance_details' => 'array',
         'latitude' => 'float',
         'longitude' => 'float',

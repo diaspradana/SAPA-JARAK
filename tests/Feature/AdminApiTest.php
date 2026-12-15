@@ -142,7 +142,6 @@ class AdminApiTest extends TestCase
         Verification::create([
             'application_id' => $application->id,
             'verifier_id' => $this->kasun->id,
-            'verification_level' => 'KASUN',
             'answers' => ['disabilityLevel' => 'sedang_ketergantungan'],
             'recommendation' => 'LAYAK_DITERUSKAN',
             'notes' => 'Kebutuhan telah diverifikasi di lapangan.',
@@ -166,8 +165,7 @@ class AdminApiTest extends TestCase
             $this->getJson("/api/desa/applications/{$application->id}")
                 ->assertOk()
                 ->assertJsonPath('data.beneficiary.nik', '3506121405850001')
-                ->assertJsonPath('data.surveys.0.answers.0.value', 'sedang_ketergantungan')
-                ->assertJsonMissingPath('data.surveys.0.calculated_score');
+                ->assertJsonPath('data.surveys.0.answers.0.value', 'sedang_ketergantungan');
         }
     }
 

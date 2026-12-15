@@ -87,7 +87,6 @@ class WorkflowModelsAndSeedersTest extends TestCase
         $verification = Verification::create([
             'application_id' => $application->id,
             'verifier_id' => $kasun->id,
-            'verification_level' => 'KASUN',
             'answers' => [(string) $surveyCriterion->id => true],
             'recommendation' => Recommendation::LAYAK_DITERUSKAN,
             'surveyed_at' => now(),
@@ -190,10 +189,6 @@ class WorkflowModelsAndSeedersTest extends TestCase
             'alternative_group' => 'proof',
         ]);
         $this->assertSame(4, DB::table('settings')->where('group', 'letter')->count());
-        $this->assertDatabaseMissing('settings', ['key' => 'village.active_budget_year']);
-        $this->assertSame(0, DB::table('fundings')->count());
-        $this->assertSame(0, DB::table('procurements')->count());
-        $this->assertSame(0, DB::table('handovers')->count());
     }
 
     public function test_production_database_seeder_runs_master_data_but_no_demo_accounts_or_applications(): void

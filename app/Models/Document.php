@@ -25,14 +25,6 @@ class Document extends Model
         'file_size' => 'integer',
     ];
 
-    protected $hidden = [
-        'public_file_path',
-        'public_file_size',
-        'visibility',
-        'blur_status',
-        'faces_detected',
-    ];
-
     protected $appends = [
         'is_image',
         'formatted_size',

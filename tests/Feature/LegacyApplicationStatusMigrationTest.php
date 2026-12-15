@@ -90,7 +90,6 @@ class LegacyApplicationStatusMigrationTest extends TestCase
             );
             $recommendationIds[$recommendation] = DB::table('verifications')->insertGetId([
                 'application_id' => $applicationId,
-                'verification_level' => 'KASUN',
                 'recommendation' => $recommendation,
                 'created_at' => now(),
                 'updated_at' => now(),

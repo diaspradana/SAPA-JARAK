@@ -70,7 +70,6 @@ Route::prefix('kasun')->middleware(['auth:sanctum', 'token.lifetime', 'role:kasu
     Route::get('/reports/export', [KasunController::class, 'export']);
     Route::get('/survey-criteria', [KasunController::class, 'surveyCriteria']);
     Route::get('/applications/{id}', [KasunController::class, 'showApplication']);
-    Route::put('/applications/{id}/schedule', [KasunController::class, 'updateSchedule']);
     Route::post('/applications/{id}/survey', [KasunController::class, 'submitSurvey']);
     Route::post('/applications/{id}/complete-data', [KasunController::class, 'completeData']);
     Route::get('/documents/{id}', [DocumentController::class, 'downloadForKasun']);

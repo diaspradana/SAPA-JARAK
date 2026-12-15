@@ -170,9 +170,7 @@ class DesaWorkflowApiTest extends TestCase
             ->assertJsonPath('data.beneficiary.kk_number', $this->beneficiary->kk_number)
             ->assertJsonPath('data.documents.0.document_type', 'KTP')
             ->assertJsonPath('data.surveys.0.photos.0.document_type', 'FOTO_SURVEI')
-            ->assertJsonMissing(['file_path' => 'private/never-return-this-path.jpg'])
-            ->assertJsonMissing(['priority_score' => 100])
-            ->assertJsonMissing(['urgency_level' => 'HIGH']);
+            ->assertJsonMissing(['file_path' => 'private/never-return-this-path.jpg']);
     }
 
     public function test_verify_decisions_apply_allowed_transitions_and_append_status_note(): void

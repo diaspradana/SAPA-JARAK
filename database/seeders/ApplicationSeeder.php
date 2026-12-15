@@ -153,13 +153,9 @@ class ApplicationSeeder extends Seeder
                 $verifierId = User::where('email', $survey['kasun_email'])->value('id');
 
                 Verification::updateOrCreate(
-                    [
-                        'application_id' => $application->id,
-                        'verification_level' => 'KASUN',
-                    ],
+                    ['application_id' => $application->id],
                     [
                         'verifier_id' => $verifierId,
-                        'verification_level' => 'KASUN',
                         'answers' => $this->sampleAnswers($example['assistance_type']),
                         'recommendation' => $survey['recommendation'],
                         'notes' => $survey['notes'],

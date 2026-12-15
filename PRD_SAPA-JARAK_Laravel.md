@@ -144,9 +144,7 @@ Antarmuka pengajuan meminta persetujuan penggunaan data, tetapi kode frontend sa
 - Seeder demo hanya untuk `local`/`testing`. Seeder master dijalankan satu kali pada production setelah migration, tidak diulang setelah data diedit.
 - Backup harus mencakup database dan `storage/app/private`; backup berisi data pribadi sehingga perlu enkripsi dan kontrol akses.
 
-## 6. Skema aktual dan status migration
-
-Pemeriksaan `migrate:status` pada database MySQL proyek menunjukkan semua migration berstatus `Ran`, tanpa migration `Pending`. Migration bertahap yang ada belum menghapus kolom/tabel lama.
+## 6. Skema target dan migration
 
 ### 6.1 Tabel inti
 
@@ -154,11 +152,11 @@ Nama kolom lama dipertahankan: `reporter_name`, `reporter_phone`, `assistance_ty
 
 `applications.assistance_details` adalah JSON untuk rincian formulir; `assistances` bukan tabel jenis bantuan.
 
-### 6.2 Legacy yang masih tersimpan
+### 6.2 Pembersihan legacy Langkah 18
 
-Tabel `assistances`, `fundings`, `procurements`, dan `handovers` masih dibuat oleh migration lama dan belum dijatuhkan. Kolom `applications.priority_score`, `urgency_level`, `approved_at`, `completed_at`, `survey_scheduled_at`; kolom `verifications.calculated_score`, `parameters_checklist`, `signature_svg`; dan kolom `documents.visibility`, `public_file_path`, `blur_status`, `faces_detected`, `public_file_size` juga masih ada sebagai legacy.
+Migration baru menghapus tabel legacy `assistances`, `fundings`, `procurements`, dan `handovers`; kolom lama pada `applications`, `verifications`, dan `documents`; serta key settings scoring/transparency dan `village.active_budget_year`. Migration lama tidak diedit. Hasil `migrate --pretend` harus ditinjau sebelum operator menjalankan migration pada MySQL.
 
-Penghapusan hanya dilakukan melalui migration baru yang disetujui setelah backup dan pemeriksaan data, pada Langkah 18. Jangan mengedit migration lama, menghapus data, atau menjalankan `migrate:fresh` pada database berisi data.
+Audit menemukan baris pada tabel legacy. Arsip SQL privat dan backup database menjadi sumber pemulihan. File di `storage/app/public/documents` tidak dihapus oleh migration; penanganannya manual setelah peninjauan.
 
 ## 7. Ringkasan endpoint
 
@@ -180,9 +178,8 @@ Implementasi utama berada di `app/Http/Controllers/Api`, `app/Http/Requests/Api`
 
 1. Checkbox persetujuan belum menjadi field API atau bukti tersimpan.
 2. Pengaturan penandatangan berlaku global pada saat PDF dibuat; pilihan penandatangan per penerusan belum didukung.
-3. Tabel dan kolom legacy pada bagian 6.2 masih ada; penghapusannya menunggu migration Langkah 18 dan keputusan penanganan data.
-4. Seeder mengisi dinas tujuan placeholder tanpa email. `letter.number_format` dan `letter.header_name` juga perlu diganti dari placeholder sebelum surat produksi diterbitkan.
-5. Kriteria penerimaan, statusnya, dan bukti tes ada pada [gap dan review penerimaan](docs/04-unimplemented-and-gap-analysis.md).
+3. Seeder mengisi dinas tujuan placeholder tanpa email. `letter.number_format` dan `letter.header_name` juga perlu diganti dari placeholder sebelum surat produksi diterbitkan.
+4. Kriteria penerimaan, statusnya, dan bukti tes ada pada [gap dan review penerimaan](docs/04-unimplemented-and-gap-analysis.md).
 
 ## 10. Kriteria Penerimaan
 

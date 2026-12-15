@@ -140,14 +140,6 @@ class KasunController extends Controller
         ]);
     }
 
-    public function updateSchedule(Request $request, int $id)
-    {
-        return response()->json([
-            'success' => false,
-            'message' => 'Penjadwalan survei tidak lagi didukung.',
-        ], 410);
-    }
-
     public function submitSurvey(SubmitKasunSurveyRequest $request, int $id)
     {
         $application = Application::query()->findOrFail($id);

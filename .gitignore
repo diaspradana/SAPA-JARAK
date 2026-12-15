@@ -31,6 +31,7 @@ oauth-*.key
 # ------------------------------------------------------------------------------
 database/database.sqlite*
 database/sqlite/
+/database/archive/
 *.sqlite
 *.sqlite-journal
 *.sqlite-shm
