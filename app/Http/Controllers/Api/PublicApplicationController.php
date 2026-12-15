@@ -14,7 +14,6 @@ use App\Services\PublicApplicationService;
 use App\Models\Application;
 use App\Models\DocumentRequirement;
 use App\Models\Notification;
-use App\Models\AuditLog;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
@@ -256,41 +255,6 @@ class PublicApplicationController extends Controller
             ->values();
 
         return response()->json(['success' => true, 'data' => $notifications]);
-    }
-
-    /**
-     * Submit a pengaduan (complaint / inquiry) from a warga.
-     */
-    public function submitPengaduan(Request $request)
-    {
-        $validated = $request->validate([
-            'type'          => 'required|in:PERTANYAAN,KOREKSI_DATA,KELUHAN',
-            'ticket_number' => 'nullable|string|max:30',
-            'message'       => 'required|string|min:10|max:2000',
-        ]);
-
-        $user = $request->user();
-        $pengaduanNumber = 'PDU-' . strtoupper(substr($validated['type'], 0, 3)) . '-' . date('Ymd') . '-' . rand(1000, 9999);
-
-        AuditLog::create([
-            'user_id'     => $user->id,
-            'actor_name'  => $user->name,
-            'action'      => 'PENGADUAN_SUBMITTED',
-            'entity_type' => 'Pengaduan',
-            'entity_id'   => null,
-            'new_values'  => [
-                'type' => $validated['type'],
-                'outcome' => 'accepted',
-            ],
-            'ip_address'  => $request->ip(),
-            'user_agent'  => $request->userAgent(),
-        ]);
-
-        return response()->json([
-            'success' => true,
-            'message' => 'Pengaduan berhasil dikirim. Tim desa akan menindaklanjuti dalam 2x24 jam.',
-            'data'    => ['pengaduan_number' => $pengaduanNumber],
-        ], 201);
     }
 
     /**

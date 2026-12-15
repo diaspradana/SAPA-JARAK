@@ -168,6 +168,65 @@ class PublicRegistrationTest extends TestCase
         ]);
     }
 
+    public function test_warga_profile_requires_authentication_and_valid_input(): void
+    {
+        $this->putJson('/api/warga/profile', ['name' => 'Nama Baru'])
+            ->assertUnauthorized();
+
+        $user = User::query()->forceCreate([
+            'name' => 'Warga Profil',
+            'phone' => '081234567801',
+            'password' => 'secret123',
+            'role' => 'public',
+        ]);
+        Sanctum::actingAs($user);
+
+        $this->putJson('/api/warga/profile', ['name' => ''])
+            ->assertUnprocessable();
+    }
+
+    public function test_only_warga_can_update_profile(): void
+    {
+        foreach (['kasun', 'admin'] as $index => $role) {
+            $user = User::query()->forceCreate([
+                'name' => ucfirst($role) . ' Uji',
+                'phone' => '08123456780' . ($index + 2),
+                'password' => 'secret123',
+                'role' => $role,
+            ]);
+            Sanctum::actingAs($user);
+
+            $this->putJson('/api/warga/profile', ['name' => 'Nama Baru'])
+                ->assertForbidden();
+        }
+    }
+
+    public function test_warga_complaint_route_returns_404_for_guests_and_authenticated_users(): void
+    {
+        $payload = [
+            'type' => 'PERTANYAAN',
+            'message' => 'Pertanyaan yang tidak diproses.',
+        ];
+
+        $this->postJson('/api/warga/pengaduan', $payload)
+            ->assertNotFound()
+            ->assertExactJson(['success' => false, 'message' => 'Tidak ditemukan'])
+            ->assertHeader('X-Content-Type-Options', 'nosniff');
+
+        $user = User::query()->forceCreate([
+            'name' => 'Warga Uji',
+            'phone' => '081234567804',
+            'password' => 'secret123',
+            'role' => 'public',
+        ]);
+        Sanctum::actingAs($user);
+
+        $this->postJson('/api/warga/pengaduan', $payload)
+            ->assertNotFound()
+            ->assertExactJson(['success' => false, 'message' => 'Tidak ditemukan'])
+            ->assertHeader('X-Content-Type-Options', 'nosniff');
+    }
+
     public function test_bootstrap_admin_registers_with_a_single_use_role_bound_invitation(): void
     {
         $invitation = app(AdminInvitationCodeService::class)->issue('admin');

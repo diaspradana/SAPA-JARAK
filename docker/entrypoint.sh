@@ -7,6 +7,18 @@ echo "=========================================="
 echo " Starting SAPA-JARAK Application Container"
 echo "=========================================="
 
+# Keep application documents off the public web root before any startup work.
+if [ -L public/storage ]; then
+    rm public/storage
+    printf '%s\n' 'Symlink public/storage dihapus.'
+elif [ -d public/storage ]; then
+    printf '%s\n' 'public/storage berisi direktori biasa. Periksa isinya dan pindahkan atau hapus secara manual setelah backup, lalu jalankan ulang.' >&2
+    exit 1
+elif [ -e public/storage ]; then
+    printf '%s\n' 'public/storage ada tetapi bukan symlink. Periksa secara manual setelah backup, lalu jalankan ulang.' >&2
+    exit 1
+fi
+
 # 1. Ensure .env exists
 if [ ! -f .env ]; then
     if [ -f .env.docker ]; then
@@ -135,12 +147,6 @@ if [ "${AUTORUN_SEED:-false}" = "true" ]; then
     else
         echo "Database already contains seed data. Skipping seeder."
     fi
-fi
-
-# 8. Storage symlink
-if [ ! -L public/storage ]; then
-    echo "Creating storage symlink..."
-    php artisan storage:link --force || true
 fi
 
 # 9. Cache Optimization

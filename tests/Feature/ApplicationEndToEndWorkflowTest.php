@@ -526,13 +526,7 @@ class ApplicationEndToEndWorkflowTest extends TestCase
             ->firstOrFail();
         $this->get("/api/kasun/documents/{$document->id}")->assertUnauthorized();
         $this->get("/api/desa/documents/{$document->id}")->assertUnauthorized();
-        $publicStorageResponse = $this->get('/storage/' . $document->file_path)
-            ->assertOk();
-        $this->assertStringNotContainsString('%PDF-', $publicStorageResponse->getContent());
-        $this->assertStringNotContainsString(
-            (string) $application->beneficiary->nik,
-            $publicStorageResponse->getContent()
-        );
+        $this->get('/storage/' . $document->file_path)->assertNotFound();
         Http::assertNothingSent();
     }
 

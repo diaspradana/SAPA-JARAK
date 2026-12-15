@@ -32,10 +32,9 @@ Respons sukses HTTP 201 hanya memuat `ticket_number`, `status`, dan `status_labe
 | GET | `/api/warga/notifications` | Metadata notifikasi: `id`, `event_type`, `status`, `created_at` |
 | POST | `/api/warga/phone/otp/request` | Meminta OTP untuk nomor akun saat ini |
 | POST | `/api/warga/phone/verify` | JSON `otp_code` enam digit |
-| PUT | `/api/warga/profile` | Memperbarui profil |
-| POST | `/api/warga/pengaduan` | Route lama; hanya login, tanpa middleware role warga; di luar ruang lingkup |
+| PUT | `/api/warga/profile` | Memperbarui profil; hanya role `public` |
 
-`applications`, `notifications`, dan verifikasi telepon menerapkan `role:public`. Route profil dan pengaduan hanya menerapkan autentikasi/token lifetime; route pengaduan tidak menyimpan isi pesan pada record khusus.
+Semua endpoint portal warga menerapkan autentikasi/token lifetime dan middleware `role:public`.
 
 ## Autentikasi
 

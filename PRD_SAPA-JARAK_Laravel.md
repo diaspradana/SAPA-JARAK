@@ -178,12 +178,11 @@ Implementasi utama berada di `app/Http/Controllers/Api`, `app/Http/Requests/Api`
 
 ## 9. Perbedaan implementasi yang masih perlu keputusan
 
-1. Rute `POST /api/warga/pengaduan` masih terdaftar, padahal pengaduan bukan cakupan produk ini.
-2. Checkbox persetujuan belum menjadi field API atau bukti tersimpan.
-3. Pengaturan penandatangan berlaku global pada saat PDF dibuat; pilihan penandatangan per penerusan belum didukung.
-4. Tabel dan kolom legacy pada bagian 6.2 masih ada; penghapusannya menunggu migration Langkah 18 dan keputusan penanganan data.
-5. Seeder mengisi dinas tujuan placeholder tanpa email. `letter.number_format` dan `letter.header_name` juga perlu diganti dari placeholder sebelum surat produksi diterbitkan.
-6. Kriteria penerimaan, statusnya, dan bukti tes ada pada [gap dan review penerimaan](docs/04-unimplemented-and-gap-analysis.md).
+1. Checkbox persetujuan belum menjadi field API atau bukti tersimpan.
+2. Pengaturan penandatangan berlaku global pada saat PDF dibuat; pilihan penandatangan per penerusan belum didukung.
+3. Tabel dan kolom legacy pada bagian 6.2 masih ada; penghapusannya menunggu migration Langkah 18 dan keputusan penanganan data.
+4. Seeder mengisi dinas tujuan placeholder tanpa email. `letter.number_format` dan `letter.header_name` juga perlu diganti dari placeholder sebelum surat produksi diterbitkan.
+5. Kriteria penerimaan, statusnya, dan bukti tes ada pada [gap dan review penerimaan](docs/04-unimplemented-and-gap-analysis.md).
 
 ## 10. Kriteria Penerimaan
 

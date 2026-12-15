@@ -190,6 +190,7 @@ class WorkflowModelsAndSeedersTest extends TestCase
             'alternative_group' => 'proof',
         ]);
         $this->assertSame(4, DB::table('settings')->where('group', 'letter')->count());
+        $this->assertDatabaseMissing('settings', ['key' => 'village.active_budget_year']);
         $this->assertSame(0, DB::table('fundings')->count());
         $this->assertSame(0, DB::table('procurements')->count());
         $this->assertSame(0, DB::table('handovers')->count());

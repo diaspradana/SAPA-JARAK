@@ -37,4 +37,4 @@ Daftar ini merujuk pada route, controller, resource, dan halaman frontend aktif.
 
 ## Bukan fitur aktif
 
-Route lama untuk jadwal survei mengembalikan HTTP 410. Endpoint `POST /api/warga/pengaduan` masih ada di backend tetapi bukan halaman/fitur dalam ruang lingkup aktif. Sisa skema lama dirinci pada [06 — Skema database](./06-database-schema.md).
+Route lama untuk jadwal survei mengembalikan HTTP 410. Route pengaduan warga telah dihapus dan mengembalikan 404. Sisa skema lama dirinci pada [06 — Skema database](./06-database-schema.md).

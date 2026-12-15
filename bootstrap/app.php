@@ -8,6 +8,7 @@ use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
+use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -53,6 +54,13 @@ return Application::configure(basePath: dirname(__DIR__))
                     'success' => false,
                     'message' => 'Akses ditolak.',
                 ], 403);
+            }
+
+            if ($exception instanceof NotFoundHttpException) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Tidak ditemukan',
+                ], 404);
             }
 
             if ($exception instanceof ModelNotFoundException) {

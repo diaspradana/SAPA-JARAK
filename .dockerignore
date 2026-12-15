@@ -51,10 +51,9 @@ storage/framework/views/*
 *.pfx
 *.p12
 
-# Python / ML artifacts
+# Python artifacts
 __pycache__/
 *.pyc
 *.pyo
 .pytest_cache/
 .venv/
-ml_service/dataset_bansos_jarak.csv

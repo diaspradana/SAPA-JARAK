@@ -99,13 +99,6 @@ class SettingSeeder extends Seeder
                 'description' => 'Nama Sekretaris Desa Jarak aktif',
             ],
             [
-                'key' => 'village.active_budget_year',
-                'value' => '2026',
-                'group' => 'village',
-                'type' => 'integer',
-                'description' => 'Tahun anggaran APBDes yang sedang berjalan',
-            ],
-            [
                 'key' => 'village.coordinates',
                 'value' => json_encode(['lat' => -7.904512, 'lng' => 112.189421]),
                 'group' => 'village',

@@ -103,9 +103,11 @@ class ServerDemoDataTest extends TestCase
 
     public function test_public_role_switching_and_user_listing_endpoints_are_not_available(): void
     {
-        $this->get('/api/auth/users')
-            ->assertOk()
-            ->assertHeader('content-type', 'text/html; charset=utf-8');
-        $this->postJson('/api/auth/switch-role', ['role' => 'admin'])->assertStatus(405);
+        $this->getJson('/api/auth/users')
+            ->assertNotFound()
+            ->assertExactJson(['success' => false, 'message' => 'Tidak ditemukan']);
+        $this->postJson('/api/auth/switch-role', ['role' => 'admin'])
+            ->assertNotFound()
+            ->assertExactJson(['success' => false, 'message' => 'Tidak ditemukan']);
     }
 }

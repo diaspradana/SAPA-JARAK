@@ -19,6 +19,16 @@ Panduan ini memakai Docker Compose yang tersedia di repository. Periksa dan sesu
 
 Build pemeriksaan frontend (`npm run build`) menghasilkan `dist/` dan tidak memperbarui asset yang dilayani Laravel. Untuk deployment Laravel, jalankan `npm run build:laravel`, lalu tinjau dan deploy perubahan `public/assets/` serta `resources/views/spa.blade.php` bersama-sama. Jangan mengandalkan bundle lama yang sudah ada di repository.
 
+### Storage publik
+
+Dokumen pengajuan disimpan privat. `public/storage` tidak boleh ada dan `storage:link` tidak boleh dijalankan. Entrypoint menghapus hanya symlink `public/storage`; jika path itu direktori biasa, startup berhenti tanpa menghapus atau memindahkannya, dengan instruksi pemeriksaan manual.
+
+Uji manual hanya pada container/direktori disposable, jangan pada data produksi atau `storage/app/public`:
+
+1. Pastikan `public/storage` tidak ada; startup harus lanjut tanpa pesan symlink.
+2. Buat symlink `public/storage` ke direktori target disposable; startup harus menghapus symlink saja dan target harus tetap ada.
+3. Buat direktori biasa `public/storage` dengan satu file uji; startup harus keluar dengan kode bukan nol dan pesan instruksi yang ditetapkan, tanpa mencetak nama/isi file dan tanpa menghapus direktori atau file.
+
 Jangan gunakan `APP_KEY` sementara yang akan berubah ketika container diganti. Jangan menjalankan production dengan konfigurasi simulasi WhatsApp.
 
 ## 2. Deploy pertama kali sampai admin aktif

@@ -27,8 +27,8 @@ Route::prefix('warga')->middleware(['auth:sanctum', 'token.lifetime'])->group(fu
         ->middleware(['role:public', 'throttle:public-otp-request']);
     Route::post('/phone/verify', [PublicApplicationController::class, 'verifyWargaPhone'])
         ->middleware(['role:public', 'throttle:warga-phone-verify']);
-    Route::post('/pengaduan', [PublicApplicationController::class, 'submitPengaduan']);
-    Route::put('/profile', [PublicApplicationController::class, 'updateProfile']);
+    Route::put('/profile', [PublicApplicationController::class, 'updateProfile'])
+        ->middleware('role:public');
 });
 
 // Public Routes (Masyarakat / Pelapor) - Bebas Akses Tanpa Autentikasi

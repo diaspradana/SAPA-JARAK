@@ -19,6 +19,9 @@ Route::get('/', function () {
     ]);
 });
 
+Route::match(['GET', 'HEAD'], '/storage/{path}', fn () => abort(404))
+    ->where('path', '.*');
+
 // Single Page Application Fallback Route
 Route::fallback(function () {
     if (view()->exists('spa')) {
@@ -27,4 +30,4 @@ Route::fallback(function () {
     return response()->json([
         'message' => 'Resource not found.',
     ], 404);
-});
+})->where('fallbackPlaceholder', '(?!api/).*');

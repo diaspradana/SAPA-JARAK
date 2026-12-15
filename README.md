@@ -78,11 +78,11 @@ Seluruh endpoint berada di bawah `/api`. Endpoint penting:
 | Kelompok | Endpoint |
 |---|---|
 | Publik | `GET /public/hamlets`, `GET /public/form-config`, `POST /public/otp/request`, `POST /public/applications`, `GET /public/applications/track/{ticket}` |
-| Warga | `GET /warga/applications`, `GET /warga/notifications`, `POST /warga/phone/otp/request`, `POST /warga/phone/verify` |
+| Warga | `GET /warga/applications`, `GET /warga/notifications`, `POST /warga/phone/otp/request`, `POST /warga/phone/verify`, `PUT /warga/profile` |
 | Kasun | `GET /kasun/queue`, `GET /kasun/applications/{id}`, `POST /kasun/applications/{id}/survey`, `POST /kasun/applications/{id}/complete-data` |
 | Pemerintah Desa | `GET /desa/dashboard`, `GET /desa/applications/{id}`, `POST /desa/applications/{id}/verify`, `POST /desa/applications/{id}/forward`, `GET /desa/applications/{id}/package.pdf`, `POST /desa/applications/{id}/dinas-status` |
 
-`PUT /api/kasun/applications/{id}/schedule` masih terdaftar tetapi mengembalikan HTTP 410. Rute `POST /api/warga/pengaduan` juga masih ada walau di luar cakupan PRD dan tidak ditampilkan sebagai fitur utama.
+`PUT /api/kasun/applications/{id}/schedule` masih terdaftar tetapi mengembalikan HTTP 410. Route pengaduan warga telah dihapus; path API yang tidak dikenal mengembalikan JSON 404 generik.
 
 ## Dokumen
 

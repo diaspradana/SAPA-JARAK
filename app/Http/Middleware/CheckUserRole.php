@@ -25,7 +25,10 @@ class CheckUserRole
             ], 401);
         }
 
-        if (!in_array($user->role, $roles) && $user->role !== 'admin') {
+        $hasRequiredRole = in_array($user->role, $roles, true);
+        $adminOverride = $user->role === 'admin' && !in_array('public', $roles, true);
+
+        if (!$hasRequiredRole && !$adminOverride) {
             return response()->json([
                 'success' => false,
                 'message' => "Akses ditolak: Peran akun '{$user->role}' tidak memiliki izin untuk mengakses sumber daya ini.",
