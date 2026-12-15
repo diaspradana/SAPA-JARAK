@@ -1,581 +1,544 @@
-import React, { useState, useEffect } from 'react';
-import { useApp } from '../../context/AppContext';
-import { useVoice } from '../../context/VoiceContext';
-import MapLocationPicker from '../../components/common/MapLocationPicker';
-import ScoreMeter from '../../components/common/ScoreMeter';
-import ImageUploader from '../../components/common/ImageUploader';
-import StatusBadge from '../../components/common/StatusBadge';
-import OfficialDocumentModal from '../../components/common/OfficialDocumentModal';
-import { calculateRtlhScore, calculateDisabilityScore } from '../../data/scoringEngine';
-import { getKasunDusunId } from '../../data/desaConfig';
+import React, { useEffect, useRef, useState } from 'react';
+import { ArrowLeft, MapPin, X } from 'lucide-react';
+import { apiClient } from '../../api/apiClient';
+import compressImage from '../../lib/compressImage';
 import { Button } from '../../components/ui/button';
-import { Card, CardHeader, CardTitle, CardContent } from '../../components/ui/card';
 import { Input } from '../../components/ui/input';
-import { Textarea } from '../../components/ui/textarea';
-import { Label } from '../../components/ui/label';
-import { Badge } from '../../components/ui/badge';
-import { 
-  Dialog, 
-  DialogContent, 
-  DialogHeader, 
-  DialogTitle, 
-  DialogDescription, 
-  DialogFooter 
-} from '../../components/ui/dialog';
-import { 
-  ArrowLeft, 
-  Send, 
-  RotateCcw, 
-  MapPin, 
-  Home,
-  Accessibility,
-  AlertCircle,
-  Printer,
-  CheckCircle2
-} from 'lucide-react';
 
-export default function KasunSurveyView() {
-  const { 
-    applications, 
-    activeTicketNumber, 
-    currentUser,
-    activeRole,
-    setCurrentView, 
-    submitKasunSurvey, 
-    showToast,
-    showConfirm
-  } = useApp();
+const RECOMMENDATIONS = [
+  {
+    value: 'LAYAK_DITERUSKAN',
+    label: 'Layak diteruskan',
+    description: 'Hasil survei lengkap dan dapat diteruskan untuk pemeriksaan berikutnya.'
+  },
+  {
+    value: 'PERLU_DILENGKAPI',
+    label: 'Perlu dilengkapi',
+    description: 'Masih ada data atau dokumen penerima yang perlu dilengkapi.'
+  },
+  {
+    value: 'TIDAK_LAYAK',
+    label: 'Tidak layak',
+    description: 'Hasil survei menunjukkan pengajuan tidak dapat diteruskan.'
+  }
+];
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
+const MAX_PHOTOS = 5;
 
-  const { speak } = useVoice();
+function isAllowedPhoto(file) {
+  const extension = file.name.split('.').pop().toLowerCase();
+  return ['image/jpeg', 'image/png'].includes(file.type) || ['jpg', 'jpeg', 'png'].includes(extension);
+}
 
-  const authorizedDusunId = getKasunDusunId(currentUser || { role: activeRole });
-  const authorizedApplications = applications.filter(application => application.dusunId === authorizedDusunId);
-  const app = activeTicketNumber
-    ? authorizedApplications.find(application => application.ticketNumber === activeTicketNumber)
-    : authorizedApplications[0];
-  const isDisabilityApplication = app?.assistanceType === 'DISABILITAS';
-  const maskIdentifier = value => value ? `${'*'.repeat(Math.max(0, value.length - 4))}${value.slice(-4)}` : '-';
+function retrySeconds(value) {
+  if (!value) return 0;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds)) return Math.max(0, Math.ceil(seconds));
+  const parsed = Math.ceil((Date.parse(value) - Date.now()) / 1000);
+  return Number.isFinite(parsed) ? Math.max(0, parsed) : 0;
+}
 
-  const [rtlhParams, setRtlhParams] = useState({
-    wallCondition: app?.survey?.scoringParams?.wallCondition || 'gedek_bambu',
-    floorCondition: app?.survey?.scoringParams?.floorCondition || 'tanah',
-    roofCondition: app?.survey?.scoringParams?.roofCondition || 'rapuh_bocor_parah',
-    sanitationCondition: app?.survey?.scoringParams?.sanitationCondition || 'tidak_ada_mck'
-  });
-
-  const [disabilityParams, setDisabilityParams] = useState({
-    disabilityLevel: app?.survey?.scoringParams?.disabilityLevel || 'berat_total',
-    economicCondition: app?.survey?.scoringParams?.economicCondition || 'ekstrem_desil_1',
-    healthRecommendation: app?.survey?.scoringParams?.healthRecommendation || 'rekomendasi_nakes_prioritas'
-  });
-
-  const [surveyNotes, setSurveyNotes] = useState(
-    app?.survey?.notes || "Kondisi di lapangan sesuai laporan warga. Sangat membutuhkan bantuan dan tanah merupakan milik pribadi sah."
-  );
-  const [coordinates, setCoordinates] = useState(
-    app?.survey?.coordinates || { lat: -7.9045, lng: 112.1894 }
-  );
-  const [surveyPhotos, setSurveyPhotos] = useState(
-    app?.photos?.survey || [
-      "https://images.unsplash.com/photo-1541888946425-d0fbb18f15f6?auto=format&fit=crop&w=600&q=80"
-    ]
-  );
-  const [surveyFiles, setSurveyFiles] = useState(() => (app?.photos?.survey || [
-    "https://images.unsplash.com/photo-1541888946425-d0fbb18f15f6?auto=format&fit=crop&w=600&q=80"
-  ]).map(() => null));
-
-  const [returnNotesModal, setReturnNotesModal] = useState(false);
-  const [returnNotesText, setReturnNotesText] = useState("");
-  const [docModalOpen, setDocModalOpen] = useState(false);
-
-  const scoreResult = app?.assistanceType === 'RTLH'
-    ? calculateRtlhScore(rtlhParams)
-    : calculateDisabilityScore(disabilityParams);
+export default function KasunSurveyView({ applicationId, assistanceType, onBack, onComplete }) {
+  const formRef = useRef(null);
+  const photosRef = useRef([]);
+  const submitLock = useRef(false);
+  const [criteria, setCriteria] = useState([]);
+  const [criteriaLoading, setCriteriaLoading] = useState(true);
+  const [criteriaError, setCriteriaError] = useState('');
+  const [criteriaReloadKey, setCriteriaReloadKey] = useState(0);
+  const [answers, setAnswers] = useState({});
+  const [notes, setNotes] = useState('');
+  const [recommendation, setRecommendation] = useState('');
+  const [statusNote, setStatusNote] = useState('');
+  const [latitude, setLatitude] = useState('');
+  const [longitude, setLongitude] = useState('');
+  const [gpsAccuracy, setGpsAccuracy] = useState(null);
+  const [gpsStatus, setGpsStatus] = useState('');
+  const [gpsBusy, setGpsBusy] = useState(false);
+  const [photos, setPhotos] = useState([]);
+  const [photoError, setPhotoError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState({});
+  const [errorMessage, setErrorMessage] = useState('');
+  const [cooldown, setCooldown] = useState(0);
+  const [submitting, setSubmitting] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const errorSummary = useRef(null);
 
   useEffect(() => {
-    speak(`Formulir verifikasi survei lapangan untuk tiket ${app?.ticketNumber}.`);
-  }, [app?.ticketNumber]);
+    photosRef.current = photos;
+  }, [photos]);
 
-  const handleForwardToDesa = async () => {
-    const result = await showConfirm({
-      title: 'Rekomendasikan ke Pemerintah Desa?',
-      html: `
-        <div class="text-left space-y-2 pt-1 text-xs text-foreground">
-          <p>Anda akan meneruskan rekomendasi survei berkas tiket <b>#${app.ticketNumber}</b> atas nama <b>${app.beneficiaryName}</b> ke Kasi Kesejahteraan & Kepala Desa.</p>
-          <div class="p-2.5 bg-emerald-500/10 rounded-lg border border-emerald-500/20 text-emerald-800 dark:text-emerald-300 font-semibold flex items-center justify-between">
-            <span>Skor Faktual:</span>
-            <span class="font-mono text-sm font-bold">${scoreResult.totalScore} / 100 Poin</span>
-          </div>
-        </div>
-      `,
-      confirmButtonText: 'Ya, Teruskan Rekomendasi',
-      cancelButtonText: 'Periksa Kembali',
-      icon: 'question'
-    });
+  useEffect(() => () => {
+    photosRef.current.forEach((photo) => URL.revokeObjectURL(photo.preview));
+  }, []);
 
-    if (!result.isConfirmed) return;
+  useEffect(() => {
+    if (cooldown <= 0) return undefined;
+    const timer = window.setInterval(() => setCooldown((value) => Math.max(0, value - 1)), 1000);
+    return () => window.clearInterval(timer);
+  }, [cooldown]);
 
-    const surveyData = {
-      verifiedBy: `Kasun ${app.dusunName}`,
-      coordinates,
-      notes: surveyNotes,
-      scoringParams: app.assistanceType === 'RTLH' ? rtlhParams : disabilityParams,
-      score: scoreResult.totalScore,
-      recommendation: scoreResult.recommendation,
-      surveyPhotos,
-      surveyFiles,
-      isReturned: false
-    };
+  useEffect(() => {
+    let active = true;
+    setCriteriaLoading(true);
+    setCriteriaError('');
+    setCriteria([]);
+    setAnswers({});
 
-    try {
-      await submitKasunSurvey(app.ticketNumber, surveyData);
-      setCurrentView('kasun_dashboard');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    } catch (error) {
-      showToast(error.message || "Hasil survei gagal disimpan ke server.", "error");
-    }
+    apiClient.get(`/kasun/survey-criteria?type=${encodeURIComponent(assistanceType)}`)
+      .then((payload) => {
+        if (active) setCriteria(Array.isArray(payload.data) ? payload.data : []);
+      })
+      .catch((requestError) => {
+        if (active) setCriteriaError(requestError.message || 'Kriteria survei tidak dapat dimuat.');
+      })
+      .finally(() => {
+        if (active) setCriteriaLoading(false);
+      });
+
+    return () => { active = false; };
+  }, [assistanceType, criteriaReloadKey]);
+
+  const focusFirstError = () => {
+    window.setTimeout(() => {
+      const field = formRef.current?.querySelector('[aria-invalid="true"]');
+      if (field) field.focus();
+      else errorSummary.current?.focus();
+    }, 0);
   };
 
-  const handleReturnWithNotes = async () => {
-    if (!returnNotesText.trim()) {
-      showToast("Tuliskan alasan pengembalian berkas untuk warga.", "warning");
+  const locateCurrentPosition = () => {
+    if (!navigator.geolocation) {
+      setGpsAccuracy(null);
+      setGpsStatus('Perangkat atau browser ini tidak mendukung lokasi GPS. Masukkan koordinat secara manual.');
       return;
     }
 
-    const result = await showConfirm({
-      title: 'Kembalikan Berkas ke Warga?',
-      html: `
-        <div class="text-left space-y-1.5 pt-1 text-xs text-foreground">
-          <p>Berkas <b>#${app.ticketNumber}</b> akan dikembalikan ke status revisi dan warga akan menerima notifikasi perbaikan.</p>
-          <div class="p-2 bg-amber-500/10 rounded border border-amber-500/20 italic text-amber-800 dark:text-amber-300 text-[11px]">
-            "${returnNotesText}"
-          </div>
-        </div>
-      `,
-      confirmButtonText: 'Kembalikan Berkas',
-      confirmColorClass: 'bg-amber-700 hover:bg-amber-800',
-      icon: 'warning'
+    setGpsBusy(true);
+    setGpsStatus('Mengambil lokasi GPS...');
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        setLatitude(String(Number(position.coords.latitude.toFixed(6))));
+        setLongitude(String(Number(position.coords.longitude.toFixed(6))));
+        setGpsAccuracy(Math.round(position.coords.accuracy));
+        setGpsStatus(position.coords.accuracy > 100
+          ? 'Akurasi lokasi kurang baik. Periksa kembali koordinat sebelum mengirim.'
+          : 'Lokasi GPS berhasil diambil.');
+        setGpsBusy(false);
+      },
+      (error) => {
+        const message = error.code === error.PERMISSION_DENIED
+          ? 'Izin lokasi ditolak. Izinkan lokasi pada browser atau masukkan koordinat secara manual.'
+          : error.code === error.POSITION_UNAVAILABLE
+            ? 'Lokasi tidak tersedia. Periksa GPS atau masukkan koordinat secara manual.'
+            : 'Pengambilan lokasi melewati batas waktu. Coba lagi atau masukkan koordinat secara manual.';
+        setGpsAccuracy(null);
+        setGpsStatus(message);
+        setGpsBusy(false);
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+    );
+  };
+
+  const addPhotos = async (event) => {
+    const selected = Array.from(event.target.files || []);
+    event.target.value = '';
+    setPhotoError('');
+    if (!selected.length) return;
+
+    const available = Math.max(0, MAX_PHOTOS - photos.length);
+    if (available === 0) {
+      setPhotoError('Maksimal lima foto survei.');
+      return;
+    }
+
+    const added = [];
+    for (const file of selected.slice(0, available)) {
+      if (!isAllowedPhoto(file)) {
+        setPhotoError('Foto harus berformat JPG atau PNG.');
+        continue;
+      }
+      if (file.size > MAX_FILE_BYTES) {
+        setPhotoError('Ukuran setiap foto maksimal 10 MB sebelum dikompresi.');
+        continue;
+      }
+      try {
+        const compressed = await compressImage(file);
+        if (compressed.size > MAX_FILE_BYTES) {
+          setPhotoError('Ukuran foto setelah dikompresi melebihi 10 MB.');
+          continue;
+        }
+        added.push({
+          file: compressed,
+          preview: URL.createObjectURL(compressed)
+        });
+      } catch (requestError) {
+        setPhotoError(requestError.message || 'Foto tidak dapat diproses.');
+      }
+    }
+
+    if (selected.length > available) setPhotoError('Maksimal lima foto survei.');
+    if (added.length) setPhotos((current) => [...current, ...added]);
+  };
+
+  const removePhoto = (index) => {
+    const removed = photos[index];
+    if (removed) URL.revokeObjectURL(removed.preview);
+    setPhotos((current) => current.filter((_, itemIndex) => itemIndex !== index));
+  };
+
+  const validate = () => {
+    const errors = {};
+    if (!recommendation) errors.recommendation = ['Pilih rekomendasi survei.'];
+    if (recommendation === 'PERLU_DILENGKAPI' && !statusNote.trim()) {
+      errors.status_note = ['Catatan wajib diisi bila pengajuan perlu dilengkapi.'];
+    }
+    if (recommendation === 'LAYAK_DITERUSKAN' && photos.length === 0) {
+      errors.photos = ['Unggah minimal satu foto lapangan untuk rekomendasi layak diteruskan.'];
+    }
+    if (latitude.trim() && (!Number.isFinite(Number(latitude)) || Number(latitude) < -11 || Number(latitude) > 6)) {
+      errors.latitude = ['Latitude harus berada dalam rentang Indonesia (-11 sampai 6).'];
+    }
+    if (longitude.trim() && (!Number.isFinite(Number(longitude)) || Number(longitude) < 95 || Number(longitude) > 141)) {
+      errors.longitude = ['Longitude harus berada dalam rentang Indonesia (95 sampai 141).'];
+    }
+    criteria.forEach((criterion) => {
+      const answer = answers[String(criterion.id)];
+      if (answer === undefined || answer === '') return;
+      if (criterion.input_type === 'text' && String(answer).length > 1000) {
+        errors[`answers.${criterion.id}`] = ['Jawaban teks maksimal 1000 karakter.'];
+      }
+      if (criterion.input_type === 'select' && !criterion.options?.includes(answer)) {
+        errors[`answers.${criterion.id}`] = ['Pilih salah satu opsi yang tersedia.'];
+      }
     });
+    setFieldErrors(errors);
+    setErrorMessage('');
+    if (Object.keys(errors).length) {
+      focusFirstError();
+      return false;
+    }
+    return true;
+  };
 
-    if (!result.isConfirmed) return;
+  const submitSurvey = async (event) => {
+    event.preventDefault();
+    if (submitLock.current || !validate()) return;
 
-    const surveyData = {
-      verifiedBy: `Kasun ${app.dusunName}`,
-      coordinates,
-      notes: surveyNotes,
-      scoringParams: app.assistanceType === 'RTLH' ? rtlhParams : disabilityParams,
-      score: scoreResult.totalScore,
-      recommendation: "Dikembalikan untuk Perbaikan Berkas",
-      surveyPhotos,
-      surveyFiles,
-      isReturned: true,
-      returnNotes: returnNotesText
-    };
+    submitLock.current = true;
+    setSubmitting(true);
+    setUploadProgress(0);
+    setErrorMessage('');
+
+    const body = new FormData();
+    body.append('recommendation', recommendation);
+    if (notes.trim()) body.append('notes', notes.trim());
+    if (recommendation === 'PERLU_DILENGKAPI') body.append('status_note', statusNote.trim());
+    if (latitude.trim()) body.append('latitude', latitude.trim());
+    if (longitude.trim()) body.append('longitude', longitude.trim());
+    Object.entries(answers).forEach(([criterionId, answer]) => {
+      if (answer === undefined || answer === '') return;
+      const value = typeof answer === 'boolean' ? (answer ? '1' : '0') : String(answer);
+      body.append(`answers[${criterionId}]`, value);
+    });
+    photos.forEach(({ file }) => body.append('photos[]', file));
 
     try {
-      await submitKasunSurvey(app.ticketNumber, surveyData);
-      setReturnNotesModal(false);
-      setCurrentView('kasun_dashboard');
-      showToast("Pengajuan dikembalikan ke warga dengan catatan revisi.", "info");
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    } catch (error) {
-      showToast(error.message || "Pengembalian berkas gagal disimpan ke server.", "error");
+      const payload = await apiClient.post(`/kasun/applications/${applicationId}/survey`, body, {
+        onUploadProgress: setUploadProgress
+      });
+      let successMessage = payload.message || 'Hasil survei berhasil disimpan.';
+      try {
+        const refreshed = await apiClient.get(`/kasun/applications/${applicationId}`);
+        const latestSurvey = Array.isArray(refreshed.data?.surveys)
+          ? refreshed.data.surveys[refreshed.data.surveys.length - 1]
+          : null;
+        if (latestSurvey?.notes?.includes('Peringatan: lokasi survei berjarak sekitar')) {
+          successMessage += ` ${latestSurvey.notes.split('\n').find((note) => note.includes('Peringatan: lokasi survei berjarak sekitar'))}`;
+        }
+      } catch (refreshError) {
+        const detailMessage = refreshError.status === 403 || refreshError.status === 404
+          ? 'Detail tidak dapat dibuka untuk memeriksa catatan peringatan lokasi.'
+          : 'Catatan peringatan lokasi belum dapat diperiksa. Buka kembali detail pengajuan.';
+        successMessage += ` Hasil tersimpan. ${detailMessage}`;
+      }
+      onComplete(successMessage);
+    } catch (requestError) {
+      const errors = { ...(requestError.fieldErrors || {}) };
+      Object.entries(requestError.fieldErrors || {}).forEach(([key, messages]) => {
+        if (!key.startsWith('photos.')) return;
+        errors.photos = [...(errors.photos || []), ...messages];
+      });
+      setFieldErrors(errors);
+      setErrorMessage(requestError.message || 'Hasil survei tidak dapat disimpan.');
+      setCooldown(retrySeconds(requestError.retryAfter));
+      focusFirstError();
+    } finally {
+      submitLock.current = false;
+      setSubmitting(false);
     }
   };
 
-  if (!app) {
-    return (
-      <div className="p-8 text-center">
-        <Card className="max-w-md mx-auto p-6">
-          <p className="text-muted-foreground">Pengajuan tidak ditemukan.</p>
-          <Button onClick={() => setCurrentView('kasun_dashboard')} className="mt-3 font-bold">
-            Kembali ke Dashboard
-          </Button>
-        </Card>
-      </div>
-    );
-  }
+  const fieldError = (key) => {
+    const values = fieldErrors[key];
+    return Array.isArray(values) ? values[0] : values;
+  };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-8 sm:py-12 space-y-6 animate-in fade-in-0 duration-200">
-      
-      {/* Action Header Card */}
-      <Card className="border-border rounded-3xl shadow-md bg-card">
-        <CardContent className="p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-3.5">
-            <Button
-              variant="outline"
-              size="icon"
-              onClick={() => setCurrentView('kasun_dashboard')}
-              className="h-10 w-10 border-border rounded-xl"
-            >
-              <ArrowLeft size={18} />
-            </Button>
-            <div>
-              <div className="flex items-center gap-2">
-                <Badge variant="outline" className="font-mono font-bold text-xs border-border bg-muted/40">
-                  #{app.ticketNumber}
-                </Badge>
-                <StatusBadge status={app.status} size="sm" />
-              </div>
-              <h1 className="text-base sm:text-lg font-black text-foreground mt-0.5">
-                Verifikasi Survei Faktual Kasun — Dusun {app.dusunName}
-              </h1>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="default"
-              onClick={() => setDocModalOpen(true)}
-              className="h-10 px-3.5 gap-2 font-bold border-border text-xs sm:text-sm rounded-xl"
-            >
-              <Printer size={15} />
-              <span>Cetak Berita Acara</span>
-            </Button>
-
-            <Button
-              type="button"
-              variant="outline"
-              size="default"
-              onClick={() => setReturnNotesModal(true)}
-              className="h-10 px-3.5 gap-2 font-bold border-amber-500/40 text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 text-xs sm:text-sm rounded-xl"
-            >
-              <RotateCcw size={15} />
-              <span>Kembalikan / Revisi</span>
-            </Button>
-
-            <Button
-              type="button"
-              size="default"
-              onClick={handleForwardToDesa}
-              className="h-10 px-4 gap-2 font-bold bg-emerald-700 hover:bg-emerald-800 text-white text-xs sm:text-sm rounded-xl shadow-xs"
-            >
-              <Send size={15} />
-              <span>Rekomendasikan ke Desa</span>
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Split Workspace */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-        
-        {/* Left Column: Citizen Application Summary */}
-        <div className="lg:col-span-5 space-y-4">
-          <Card className="border-border/80 shadow-xs">
-            <CardHeader className="p-4 pb-2 border-b border-border/60">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground block">Bagian 1</span>
-              <CardTitle className="text-xs font-bold text-foreground">Data Pendaftaran Pemohon</CardTitle>
-            </CardHeader>
-
-            <CardContent className="p-4 space-y-3">
-              <div className="p-3 bg-muted/40 rounded-lg border border-border/60 space-y-0.5">
-                <span className="text-muted-foreground text-[10px]">Nama Calon Penerima:</span>
-                <div className="font-bold text-foreground text-xs">
-                  {isDisabilityApplication ? (app.beneficiaryMaskedName || 'Warga (identitas terbatas)') : app.beneficiaryName}
-                </div>
-                <div className="font-mono text-muted-foreground text-[10px]">
-                  NIK: {maskIdentifier(app.nik)} | No. KK: {maskIdentifier(app.kkNumber)}
-                </div>
-              </div>
-
-              <div className="p-3 bg-muted/40 rounded-lg border border-border/60 space-y-0.5">
-                <span className="text-muted-foreground text-[10px]">Domisili:</span>
-                <div className="font-bold text-foreground">
-                  Dusun {app.dusunName}, RT {app.rt} / RW {app.rw}
-                </div>
-                <p className="text-muted-foreground text-[10px]">{app.address}</p>
-              </div>
-
-              {isDisabilityApplication ? (
-                <div className="p-3 bg-sky-50 dark:bg-sky-950/30 rounded-lg border border-sky-200 dark:border-sky-900 text-[10px] leading-relaxed text-sky-900 dark:text-sky-200">
-                  Data kontak pelapor disembunyikan pada pemeriksaan kebutuhan disabilitas. Tinjau hanya informasi dukungan yang relevan.
-                </div>
-              ) : (
-                <div className="p-3 bg-muted/40 rounded-lg border border-border/60 space-y-0.5">
-                  <span className="text-muted-foreground text-[10px]">Pelapor:</span>
-                  <div className="font-bold text-foreground">{app.reporterName} ({app.reporterRelation})</div>
-                  <p className="font-mono text-muted-foreground text-[10px]">WA: {app.reporterPhone}</p>
-                </div>
-              )}
-
-              <div className="p-3 bg-muted/40 rounded-lg border border-border/60 space-y-0.5">
-                <span className="text-muted-foreground text-[10px]">Uraian Kondisi Awal:</span>
-                <p className="text-foreground italic text-[11px] leading-relaxed">
-                  "{app.description}"
-                </p>
-              </div>
-
-              {app.photos?.initial && (
-                <div className="space-y-1.5 pt-1">
-                  <span className="font-bold text-foreground text-[11px]">Foto Pengajuan Awal:</span>
-                  <div className="grid grid-cols-2 gap-2">
-                    {app.photos.initial.map((url, idx) => (
-                      <div key={idx} className="rounded-lg border border-border overflow-hidden aspect-video">
-                        <img src={url} alt="Awal" className="w-full h-full object-cover" />
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </CardContent>
-          </Card>
+    <form ref={formRef} onSubmit={submitSurvey} noValidate className="space-y-5 p-4 sm:p-6">
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="text-sm font-semibold text-emerald-800 dark:text-emerald-300">Survei lapangan</p>
+          <h1 className="mt-1 text-xl font-bold text-foreground">Form hasil survei Kasun</h1>
+          <p className="mt-1 text-sm text-muted-foreground">Isi jawaban berdasarkan kondisi yang diperiksa di lapangan.</p>
         </div>
+        <Button type="button" variant="outline" size="lg" onClick={onBack} disabled={submitting}>
+          <ArrowLeft size={16} className="mr-2" aria-hidden="true" /> Kembali ke detail
+        </Button>
+      </header>
 
-        {/* Right Column: Kasun Survey Form & Score Engine */}
-        <div className="lg:col-span-7 space-y-4">
-          
-          <ScoreMeter
-            score={scoreResult.totalScore}
-            breakdown={scoreResult.breakdown}
-            recommendation={scoreResult.recommendation}
-          />
-
-          <Card className="border-border/80 shadow-xs">
-            <CardHeader className="p-5 pb-3 border-b border-border/60">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-primary block">Bagian 2</span>
-              <CardTitle className="text-xs font-bold text-foreground">
-                Form Penilaian Faktual Lapangan ({app.assistanceType})
-              </CardTitle>
-            </CardHeader>
-
-            <CardContent className="p-5 space-y-4">
-              
-              {/* RTLH Checklist */}
-              {app.assistanceType === 'RTLH' && (
-                <div className="space-y-3.5">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="wallCondition">1. Kondisi Struktur Dinding (25%):</Label>
-                    <select
-                      id="wallCondition"
-                      value={rtlhParams.wallCondition}
-                      onChange={(e) => setRtlhParams({ ...rtlhParams, wallCondition: e.target.value })}
-                      className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1.5 text-xs text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                    >
-                      <option value="gedek_bambu">Anyaman Bambu (Gedek) Lapuk / Bolong (25 Poin)</option>
-                      <option value="setengah_tembok_rusak">Setengah Tembok Retak / Miring Parah (18 Poin)</option>
-                      <option value="bata_retak">Bata Mentah / Plester Mengelupas (10 Poin)</option>
-                      <option value="layak">Tembok Bata Kokoh & Layak (0 Poin)</option>
-                    </select>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label htmlFor="floorCondition">2. Kondisi Permukaan Lantai (25%):</Label>
-                    <select
-                      id="floorCondition"
-                      value={rtlhParams.floorCondition}
-                      onChange={(e) => setRtlhParams({ ...rtlhParams, floorCondition: e.target.value })}
-                      className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1.5 text-xs text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                    >
-                      <option value="tanah">Lantai Tanah / Berdebu (25 Poin)</option>
-                      <option value="semen_pecah">Plester Semen Pecah & Lembab (18 Poin)</option>
-                      <option value="ubin_rusak">Ubin Rusak / Sebagian Tanah (10 Poin)</option>
-                      <option value="keramik_baik">Keramik Bersih & Baik (0 Poin)</option>
-                    </select>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label htmlFor="roofCondition">3. Kondisi Rangka Atap & Genteng (25%):</Label>
-                    <select
-                      id="roofCondition"
-                      value={rtlhParams.roofCondition}
-                      onChange={(e) => setRtlhParams({ ...rtlhParams, roofCondition: e.target.value })}
-                      className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1.5 text-xs text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                    >
-                      <option value="rapuh_bocor_parah">Usuk/Reng Lapuk & Rawan Ambruk / Bocor Parah (25 Poin)</option>
-                      <option value="reng_rusak">Rangka Kayu Rusak Sebagian & Bocor (18 Poin)</option>
-                      <option value="bocor_ringan">Bocor Ringan pada Genteng (10 Poin)</option>
-                      <option value="kokoh">Rangka Atap Kokoh & Tidak Bocor (0 Poin)</option>
-                    </select>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label htmlFor="sanitationCondition">4. Ketersediaan Sanitasi / MCK Mandiri (25%):</Label>
-                    <select
-                      id="sanitationCondition"
-                      value={rtlhParams.sanitationCondition}
-                      onChange={(e) => setRtlhParams({ ...rtlhParams, sanitationCondition: e.target.value })}
-                      className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1.5 text-xs text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                    >
-                      <option value="tidak_ada_mck">Tidak Memiliki Jamban / MCK Sendiri (25 Poin)</option>
-                      <option value="mck_numpang">Numpang di Tetangga / Sungai (18 Poin)</option>
-                      <option value="mck_tidak_layak">MCK Mandiri Sangat Tidak Layak (12 Poin)</option>
-                      <option value="mck_mandiri_layak">Memiliki MCK Mandiri Sehat (0 Poin)</option>
-                    </select>
-                  </div>
-                </div>
-              )}
-
-              {/* Disability Checklist */}
-              {app.assistanceType === 'DISABILITAS' && (
-                <div className="space-y-3.5">
-                  <div className="space-y-1.5">
-                    <Label htmlFor="disabilityLevel">1. Tingkat Disabilitas & Ketergantungan (40%):</Label>
-                    <select
-                      id="disabilityLevel"
-                      value={disabilityParams.disabilityLevel}
-                      onChange={(e) => setDisabilityParams({ ...disabilityParams, disabilityLevel: e.target.value })}
-                      className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1.5 text-xs text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                    >
-                      <option value="berat_total">Disabilitas Berat / Total Bedridden (40 Poin)</option>
-                      <option value="sedang_ketergantungan">Ketergantungan Sedang / Butuh Alat Gerak (30 Poin)</option>
-                      <option value="ringan_adaptif">Disabilitas Ringan / Adaptif (18 Poin)</option>
-                      <option value="mandiri">Dapat Beraktivitas Mandiri (5 Poin)</option>
-                    </select>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label htmlFor="economicCondition">2. Kondisi Ekonomi Keluarga (30%):</Label>
-                    <select
-                      id="economicCondition"
-                      value={disabilityParams.economicCondition}
-                      onChange={(e) => setDisabilityParams({ ...disabilityParams, economicCondition: e.target.value })}
-                      className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1.5 text-xs text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                    >
-                      <option value="ekstrem_desil_1">Desil 1 (Kemiskinan Ekstrem / Tanpa Penghasilan) (30 Poin)</option>
-                      <option value="sangat_miskin_desil_2">Desil 2 (Sangat Miskin / Buruh Tani) (22 Poin)</option>
-                      <option value="rentan_miskin">Rentan Miskin (14 Poin)</option>
-                      <option value="mampu">Keluarga Mampu (0 Poin)</option>
-                    </select>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label htmlFor="healthRecommendation">3. Rekomendasi Medis Nakes Puskesmas / Bidan Desa (30%):</Label>
-                    <select
-                      id="healthRecommendation"
-                      value={disabilityParams.healthRecommendation}
-                      onChange={(e) => setDisabilityParams({ ...disabilityParams, healthRecommendation: e.target.value })}
-                      className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1.5 text-xs text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-                    >
-                      <option value="rekomendasi_nakes_prioritas">Rekomendasi Medis Prioritas Tinggi Dokter Puskesmas (30 Poin)</option>
-                      <option value="rekomendasi_bidan_desa">Keterangan Verifikasi Bidan Desa (22 Poin)</option>
-                      <option value="keterangan_umum">Keterangan Medis Umum (12 Poin)</option>
-                      <option value="tidak_ada">Tanpa Surat Keterangan Nakes (0 Poin)</option>
-                    </select>
-                  </div>
-                </div>
-              )}
-
-              {/* Geotagging Map */}
-              <div className="space-y-2 pt-3 border-t border-border/60">
-                <Label>Titik Koordinat GPS Geotagging Lokasi Rumah:</Label>
-                <MapLocationPicker
-                  coordinates={coordinates}
-                  onChange={setCoordinates}
-                  dusunId={app.dusunId}
-                />
-              </div>
-
-              {/* Survey Photos */}
-              <div className="space-y-2 pt-3 border-t border-border/60">
-                <ImageUploader
-                  photos={surveyPhotos}
-                  onChange={setSurveyPhotos}
-                  photoFiles={surveyFiles}
-                  onPhotoFilesChange={setSurveyFiles}
-                  label="Unggah Foto Survei Kasun di Lokasi"
-                  helperText="Lampirkan foto peninjauan kasun bersama warga."
-                />
-              </div>
-
-              {/* Notes */}
-              <div className="space-y-1.5 pt-3 border-t border-border/60">
-                <Label htmlFor="surveyNotes">Catatan Berita Acara Survei Lapangan Kasun:</Label>
-                <Textarea
-                  id="surveyNotes"
-                  rows={2}
-                  value={surveyNotes}
-                  onChange={(e) => setSurveyNotes(e.target.value)}
-                />
-              </div>
-
-              {/* Actions */}
-              <div className="pt-4 border-t border-border/60 flex justify-end gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setReturnNotesModal(true)}
-                  className="font-bold border-amber-500/30 text-amber-700 dark:text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 text-xs"
-                >
-                  Kembalikan dengan Catatan
-                </Button>
-
-                <Button
-                  type="button"
-                  size="sm"
-                  onClick={handleForwardToDesa}
-                  className="font-bold gap-1.5 shadow-xs text-xs"
-                >
-                  <Send size={13} />
-                  <span>Simpan & Teruskan ke Pemdes</span>
-                </Button>
-              </div>
-
-            </CardContent>
-          </Card>
-
+      {errorMessage && (
+        <div tabIndex={-1} ref={errorSummary} className="rounded-lg border border-destructive/50 p-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" role="alert" aria-live="assertive">
+          {errorMessage}
         </div>
-
-      </div>
-
-      {/* RETURN MODAL */}
-      {returnNotesModal && (
-        <Dialog open={returnNotesModal} onOpenChange={setReturnNotesModal}>
-          <DialogContent className="max-w-md">
-            <DialogHeader>
-              <DialogTitle className="text-base font-bold text-foreground">
-                Kembalikan Berkas ke Warga
-              </DialogTitle>
-              <DialogDescription className="text-xs text-muted-foreground">
-                Uraikan dokumen yang perlu diperbaiki atau dilengkapi oleh pelapor.
-              </DialogDescription>
-            </DialogHeader>
-
-            <div className="space-y-2 py-1">
-              <Textarea
-                rows={3}
-                value={returnNotesText}
-                onChange={(e) => setReturnNotesText(e.target.value)}
-                placeholder="Contoh: Mohon lengkapi surat pengantar domisili dari Ketua RT..."
-              />
-            </div>
-
-            <DialogFooter className="gap-2 sm:gap-0">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setReturnNotesModal(false)}
-                className="border-border"
-              >
-                Batal
-              </Button>
-              <Button
-                type="button"
-                variant="destructive"
-                size="sm"
-                onClick={handleReturnWithNotes}
-                className="font-bold shadow-xs"
-              >
-                Kirim Pengembalian
-              </Button>
-            </DialogFooter>
-          </DialogContent>
-        </Dialog>
+      )}
+      {criteriaLoading && <p role="status" className="text-sm text-muted-foreground">Memuat kriteria survei...</p>}
+      {criteriaError && (
+        <div className="rounded-lg border border-destructive/50 p-3 text-sm" role="alert">
+          <p>{criteriaError}</p>
+          <Button type="button" variant="outline" size="lg" className="mt-2" onClick={() => setCriteriaReloadKey((value) => value + 1)}>Coba lagi</Button>
+        </div>
       )}
 
-      {/* Official Government Printable Document Modal */}
-      <OfficialDocumentModal
-        isOpen={docModalOpen}
-        onClose={() => setDocModalOpen(false)}
-        app={app}
-        documentType="REKOMENDASI_KASUN"
-      />
+      {!criteriaLoading && !criteriaError && (
+        <>
+          <section className="space-y-4">
+            <h2 className="font-bold text-foreground">Kriteria survei</h2>
+            {criteria.length === 0 && <p className="text-sm text-muted-foreground">Belum ada kriteria aktif untuk jenis bantuan ini.</p>}
+            {criteria.map((criterion) => {
+              const answerKey = String(criterion.id);
+              const errorKey = `answers.${criterion.id}`;
+              return (
+                <fieldset key={criterion.id} className="rounded-lg border border-border p-3">
+                  <legend className="px-1 text-sm font-semibold text-foreground">{criterion.label}</legend>
+                  {criterion.input_type === 'boolean' && (
+                    <div className="mt-2 grid grid-cols-2 gap-2">
+                      {[true, false].map((value) => (
+                        <label key={String(value)} className={`flex min-h-11 cursor-pointer items-center justify-center rounded-md border p-2 text-sm font-medium focus-within:ring-2 focus-within:ring-ring ${answers[answerKey] === value ? 'border-emerald-700 bg-emerald-50 text-emerald-950 dark:bg-emerald-950/30 dark:text-emerald-100' : 'border-border'}`}>
+                          <input
+                            type="radio"
+                            name={`criterion-${criterion.id}`}
+                            value={String(value)}
+                            checked={answers[answerKey] === value}
+                            onChange={() => setAnswers((current) => ({ ...current, [answerKey]: value }))}
+                            className="sr-only"
+                            aria-label={`${criterion.label}: ${value ? 'Ya' : 'Tidak'}`}
+                            aria-invalid={Boolean(fieldError(errorKey))}
+                          />
+                          {value ? 'Ya' : 'Tidak'}
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                  {criterion.input_type === 'select' && (
+                    <select
+                      id={`criterion-${criterion.id}`}
+                      value={answers[answerKey] ?? ''}
+                      onChange={(event) => setAnswers((current) => ({ ...current, [answerKey]: event.target.value }))}
+                      aria-invalid={Boolean(fieldError(errorKey))}
+                      aria-describedby={`criterion-${criterion.id}-error`}
+                      className="mt-2 min-h-11 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <option value="">Pilih jawaban</option>
+                      {(Array.isArray(criterion.options) ? criterion.options : []).map((option) => (
+                        <option key={option} value={option}>{option}</option>
+                      ))}
+                    </select>
+                  )}
+                  {criterion.input_type === 'text' && (
+                    <div className="mt-2">
+                      <label htmlFor={`criterion-${criterion.id}`} className="sr-only">{criterion.label}</label>
+                      <textarea
+                        id={`criterion-${criterion.id}`}
+                        rows={3}
+                        maxLength={1000}
+                        value={answers[answerKey] ?? ''}
+                        onChange={(event) => setAnswers((current) => ({ ...current, [answerKey]: event.target.value }))}
+                        aria-invalid={Boolean(fieldError(errorKey))}
+                        aria-describedby={`criterion-${criterion.id}-count criterion-${criterion.id}-error`}
+                        className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      />
+                      <p id={`criterion-${criterion.id}-count`} className="mt-1 text-right text-xs text-muted-foreground">
+                        {String(answers[answerKey] || '').length}/1000 karakter
+                      </p>
+                    </div>
+                  )}
+                  {fieldError(errorKey) && (
+                    <p id={`criterion-${criterion.id}-error`} className="mt-2 text-sm text-destructive" role="alert" aria-live="polite">
+                      {fieldError(errorKey)}
+                    </p>
+                  )}
+                </fieldset>
+              );
+            })}
+          </section>
 
-    </div>
+          <section className="space-y-3 rounded-lg border border-border p-4">
+            <h2 className="font-bold text-foreground">Lokasi survei (opsional)</h2>
+            <Button type="button" variant="outline" size="lg" onClick={locateCurrentPosition} disabled={gpsBusy}>
+              <MapPin size={16} className="mr-2" aria-hidden="true" />
+              {gpsBusy ? 'Mengambil lokasi...' : 'Ambil lokasi GPS saat ini'}
+            </Button>
+            {gpsStatus && (
+              <p className="text-sm text-muted-foreground" role="status" aria-live="polite">
+                {gpsStatus}{gpsAccuracy !== null ? ` Akurasi: ±${gpsAccuracy} meter.` : ''}
+              </p>
+            )}
+            {gpsAccuracy > 100 && (
+              <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-950 dark:bg-amber-950/30 dark:text-amber-100">
+                Akurasi GPS kurang baik. Pastikan koordinat benar atau masukkan secara manual.
+              </p>
+            )}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="survey-latitude" className="mb-1 block text-sm font-medium">Latitude</label>
+                <Input
+                  id="survey-latitude"
+                  inputMode="decimal"
+                  value={latitude}
+                  onChange={(event) => {
+                    setLatitude(event.target.value);
+                    setGpsAccuracy(null);
+                    setGpsStatus('Koordinat diperbarui manual.');
+                  }}
+                  aria-invalid={Boolean(fieldError('latitude'))}
+                />
+                {fieldError('latitude') && <p className="mt-1 text-sm text-destructive" role="alert">{fieldError('latitude')}</p>}
+              </div>
+              <div>
+                <label htmlFor="survey-longitude" className="mb-1 block text-sm font-medium">Longitude</label>
+                <Input
+                  id="survey-longitude"
+                  inputMode="decimal"
+                  value={longitude}
+                  onChange={(event) => {
+                    setLongitude(event.target.value);
+                    setGpsAccuracy(null);
+                    setGpsStatus('Koordinat diperbarui manual.');
+                  }}
+                  aria-invalid={Boolean(fieldError('longitude'))}
+                />
+                {fieldError('longitude') && <p className="mt-1 text-sm text-destructive" role="alert">{fieldError('longitude')}</p>}
+              </div>
+            </div>
+          </section>
+
+          <div>
+            <label htmlFor="survey-notes" className="mb-1 block text-sm font-semibold text-foreground">Catatan umum</label>
+            <textarea
+              id="survey-notes"
+              rows={4}
+              maxLength={5000}
+              value={notes}
+              onChange={(event) => setNotes(event.target.value)}
+              aria-invalid={Boolean(fieldError('notes'))}
+              className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            />
+            <p className="mt-1 text-right text-xs text-muted-foreground">{notes.length}/5000 karakter</p>
+            {fieldError('notes') && <p className="mt-1 text-sm text-destructive" role="alert">{fieldError('notes')}</p>}
+          </div>
+
+          <section className="space-y-3">
+            <div>
+              <h2 className="font-bold text-foreground">Foto lapangan</h2>
+              <p className="mt-1 text-sm text-muted-foreground">Unggah maksimal lima foto JPG/PNG. Foto dikompresi sebelum dikirim.</p>
+            </div>
+            <label htmlFor="survey-photos" className="block text-sm font-medium">Pilih foto</label>
+            <input
+              id="survey-photos"
+              type="file"
+              accept=".jpg,.jpeg,.png,image/jpeg,image/png"
+              multiple
+              onChange={addPhotos}
+              aria-invalid={Boolean(fieldError('photos') || photoError)}
+              aria-describedby="survey-photos-error"
+              className="min-h-11 w-full rounded-md border border-input bg-background p-2 text-sm text-foreground file:mr-3 file:min-h-8 file:rounded-md file:border-0 file:bg-muted file:px-3"
+            />
+            <div id="survey-photos-error" aria-live="polite">
+              {(fieldError('photos') || photoError) && <p className="text-sm text-destructive" role="alert">{fieldError('photos') || photoError}</p>}
+            </div>
+            <ul className="grid gap-3 sm:grid-cols-2">
+              {photos.map((photo, index) => (
+                <li key={`${photo.file.name}-${index}`} className="flex items-center gap-3 rounded-lg border border-border p-2">
+                  <img src={photo.preview} alt={`Pratinjau foto survei ${index + 1}`} className="h-16 w-16 rounded object-cover" />
+                  <span className="min-w-0 flex-1 break-all text-xs text-foreground">{photo.file.name}</span>
+                  <Button type="button" variant="outline" size="lg" onClick={() => removePhoto(index)} aria-label={`Hapus foto ${index + 1}`}>
+                    <X size={15} aria-hidden="true" /> Hapus
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </section>
+
+          <fieldset className="space-y-3">
+            <legend className="font-bold text-foreground">Rekomendasi survei</legend>
+            {RECOMMENDATIONS.map((option) => (
+              <label key={option.value} className={`flex min-h-16 cursor-pointer gap-3 rounded-lg border p-3 focus-within:ring-2 focus-within:ring-ring ${recommendation === option.value ? 'border-emerald-700 bg-emerald-50 dark:bg-emerald-950/30' : 'border-border'}`}>
+                <input
+                  type="radio"
+                  name="survey-recommendation"
+                  value={option.value}
+                  checked={recommendation === option.value}
+                  onChange={() => {
+                    setRecommendation(option.value);
+                    setFieldErrors((current) => ({ ...current, recommendation: undefined }));
+                  }}
+                  className="mt-1 h-4 w-4 accent-emerald-700"
+                  aria-invalid={Boolean(fieldError('recommendation'))}
+                />
+                <span>
+                  <span className="block text-sm font-semibold text-foreground">{option.label}</span>
+                  <span className="mt-1 block text-xs text-muted-foreground">{option.description}</span>
+                </span>
+              </label>
+            ))}
+            {fieldError('recommendation') && <p className="text-sm text-destructive" role="alert">{fieldError('recommendation')}</p>}
+          </fieldset>
+
+          {recommendation === 'PERLU_DILENGKAPI' && (
+            <div>
+              <label htmlFor="survey-status-note" className="mb-1 block text-sm font-semibold text-foreground">Catatan untuk dilengkapi</label>
+              <textarea
+                id="survey-status-note"
+                rows={4}
+                maxLength={5000}
+                value={statusNote}
+                onChange={(event) => setStatusNote(event.target.value)}
+                aria-invalid={Boolean(fieldError('status_note'))}
+                aria-describedby="survey-status-note-count survey-status-note-error"
+                className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              />
+              <p id="survey-status-note-count" className="mt-1 text-right text-xs text-muted-foreground">{statusNote.length}/5000 karakter</p>
+              {fieldError('status_note') && <p id="survey-status-note-error" className="text-sm text-destructive" role="alert">{fieldError('status_note')}</p>}
+            </div>
+          )}
+
+          {submitting && (
+            <div>
+              <label htmlFor="survey-upload-progress" className="mb-1 block text-sm font-medium">Progres unggah: {uploadProgress}%</label>
+              <progress id="survey-upload-progress" className="h-3 w-full accent-emerald-700" max="100" value={uploadProgress}>{uploadProgress}%</progress>
+            </div>
+          )}
+
+          {cooldown > 0 && <p className="text-sm text-muted-foreground" role="status">Coba lagi dalam {cooldown} detik.</p>}
+          <div className="flex flex-col-reverse justify-between gap-2 border-t border-border pt-4 sm:flex-row">
+            <Button type="button" variant="outline" size="lg" onClick={onBack} disabled={submitting}>Kembali ke detail</Button>
+            <Button type="submit" size="lg" disabled={submitting || criteriaLoading || Boolean(criteriaError) || cooldown > 0}>
+              {submitting ? `Mengirim ${uploadProgress}%...` : 'Simpan hasil survei'}
+            </Button>
+          </div>
+        </>
+      )}
+    </form>
   );
 }

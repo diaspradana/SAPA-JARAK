@@ -17,6 +17,7 @@ class Notification extends Model
         'event_type',
         'message',
         'status',
+        'failure_reason',
         'otp_code',
         'otp_expires_at',
         'sent_at',
@@ -25,6 +26,10 @@ class Notification extends Model
     protected $casts = [
         'otp_expires_at' => 'datetime',
         'sent_at' => 'datetime',
+    ];
+
+    protected $hidden = [
+        'otp_code',
     ];
 
     public function application()

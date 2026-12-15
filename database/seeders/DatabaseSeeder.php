@@ -13,9 +13,17 @@ class DatabaseSeeder extends Seeder
     {
         $this->call([
             HamletSeeder::class,
-            UserSeeder::class,
-            ApplicationSeeder::class,
+            SurveyCriterionSeeder::class,
+            DocumentRequirementSeeder::class,
+            ForwardTargetSeeder::class,
             SettingSeeder::class,
         ]);
+
+        if (app()->environment(['local', 'testing'])) {
+            $this->call([
+                UserSeeder::class,
+                ApplicationSeeder::class,
+            ]);
+        }
     }
 }

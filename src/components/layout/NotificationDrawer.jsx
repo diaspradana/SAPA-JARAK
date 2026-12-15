@@ -31,7 +31,7 @@ export default function NotificationDrawer() {
   return (
     <div className="fixed inset-0 z-50 overflow-hidden animate-in fade-in-0 duration-200 text-xs">
       <div 
-        className="absolute inset-0 bg-black/50 backdrop-blur-xs transition-opacity" 
+        className="absolute inset-0 bg-black/50 transition-opacity"
         onClick={() => setIsNotifDrawerOpen(false)} 
       />
 

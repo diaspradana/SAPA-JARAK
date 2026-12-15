@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class Document extends Model
 {
@@ -13,46 +14,30 @@ class Document extends Model
         'application_id',
         'document_type',
         'file_path',
-        'public_file_path',
-        'blur_status',
-        'faces_detected',
         'original_filename',
         'file_size',
-        'public_file_size',
         'mime_type',
-        'visibility',
         'description',
         'uploaded_by',
     ];
 
     protected $casts = [
         'file_size' => 'integer',
-        'public_file_size' => 'integer',
-        'faces_detected' => 'integer',
     ];
 
     protected $appends = [
-        'public_url',
         'is_image',
         'formatted_size',
     ];
 
-    public function application()
+    public function application(): BelongsTo
     {
         return $this->belongsTo(Application::class);
     }
 
-    public function uploader()
+    public function uploader(): BelongsTo
     {
         return $this->belongsTo(User::class, 'uploaded_by');
-    }
-
-    public function getPublicUrlAttribute(): ?string
-    {
-        if (!empty($this->public_file_path)) {
-            return \Illuminate\Support\Facades\Storage::disk('public')->url($this->public_file_path);
-        }
-        return null;
     }
 
     public function getIsImageAttribute(): bool

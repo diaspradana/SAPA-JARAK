@@ -57,42 +57,10 @@ jobs:
         run: php artisan migrate --force
 
   # =============================================================
-  # 3. AI Service Smoke Test (YuNet Model & Decision Model)
-  # =============================================================
-  test-ai-service:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
-
-      - name: Setup Python 3.11
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-          cache: 'pip'
-
-      - name: Install Python Dependencies
-        run: pip install -r ml_service/requirements.txt
-
-      - name: Train and Verify Decision Model Artifact
-        run: python ml_service/train.py
-
-      - name: Smoke Test YuNet Face Detector
-        run: |
-          python -c "
-          import cv2, os
-          model_path = 'ml_service/models/face_detection_yunet_2023mar.onnx'
-          assert os.path.exists(model_path), 'Model YuNet ONNX tidak ditemukan di ml_service/models/'
-          detector = cv2.FaceDetectorYN.create(model_path, '', (320, 320))
-          assert detector is not None, 'Gagal memuat OpenCV YuNet detector'
-          print('OpenCV YuNet Smoke Test: PASS')
-          "
-
-  # =============================================================
-  # 4. Multi-Stage Docker Build & Push to GHCR (Branch main only)
+  # 3. Multi-Stage Docker Build & Push to GHCR (Branch main only)
   # =============================================================
   build-and-push:
-    needs: [test-frontend, test-backend, test-ai-service]
+    needs: [test-frontend, test-backend]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
@@ -106,7 +74,6 @@ jobs:
         run: |
           REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
           echo "APP_IMAGE=ghcr.io/${REPO_LOWER}/app" >> $GITHUB_ENV
-          echo "AI_IMAGE=ghcr.io/${REPO_LOWER}/ai" >> $GITHUB_ENV
 
       - name: Login to GitHub Container Registry
         uses: docker/login-action@v3
@@ -128,18 +95,8 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Build & Push SAPA-JARAK AI Image
-        uses: docker/build-push-action@v5
-        with:
-          context: ./ml_service
-          file: ./ml_service/Dockerfile
-          push: true
-          tags: ${{ env.AI_IMAGE }}:latest,${{ env.AI_IMAGE }}:${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
   # =============================================================
-  # 5. Continuous Deployment to Village VPS (Zero-Downtime Pull)
+  # 4. Continuous Deployment to Village VPS (Zero-Downtime Pull)
   # =============================================================
   deploy:
     needs: [build-and-push]
@@ -150,7 +107,6 @@ jobs:
         run: |
           REPO_LOWER=$(echo "${{ github.repository }}" | tr '[:upper:]' '[:lower:]')
           echo "APP_IMAGE=ghcr.io/${REPO_LOWER}/app:latest" >> $GITHUB_ENV
-          echo "AI_IMAGE=ghcr.io/${REPO_LOWER}/ai:latest" >> $GITHUB_ENV
 
       - name: Deploy to VPS via SSH
         uses: appleboy/ssh-action@v1.0.3
@@ -159,7 +115,7 @@ jobs:
           username: ${{ secrets.VPS_USER }}
           key: ${{ secrets.VPS_SSH_KEY }}
           port: ${{ secrets.VPS_SSH_PORT || 22 }}
-          envs: APP_IMAGE,AI_IMAGE
+          envs: APP_IMAGE
           script: |
             set -e
             cd /opt/sapa-jarak
@@ -168,10 +124,10 @@ jobs:
             echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
             
             echo "2. Mengunduh image kontainer terbaru..."
-            APP_IMAGE="$APP_IMAGE" AI_IMAGE="$AI_IMAGE" docker compose pull app ai_assistant
+            APP_IMAGE="$APP_IMAGE" docker compose pull app
             
             echo "3. Me-restart kontainer layanan..."
-            APP_IMAGE="$APP_IMAGE" AI_IMAGE="$AI_IMAGE" docker compose up -d app ai_assistant
+            APP_IMAGE="$APP_IMAGE" docker compose up -d app
             
             echo "4. Menjalankan migrasi basis data..."
             docker compose exec -T app php artisan migrate --force
@@ -184,6 +140,5 @@ jobs:
             
             echo "6. Menjalankan uji kesehatan layanan (Smoke Test)..."
             docker compose exec -T app curl -f http://localhost/up
-            docker compose exec -T ai_assistant curl -f http://localhost:8001/health
             
             echo "Deployment SAPA-JARAK Berhasil!"

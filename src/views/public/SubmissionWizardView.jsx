@@ -1,813 +1,840 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { CheckCircle2, ChevronLeft, ChevronRight, Copy, FileText } from 'lucide-react';
+import { apiClient } from '../../api/apiClient';
+import { ASSISTANCE_TYPES } from '../../data/applicationConstants';
 import { useApp } from '../../context/AppContext';
-import { useVoice } from '../../context/VoiceContext';
-import ImageUploader from '../../components/common/ImageUploader';
-import { DUSUN_LIST } from '../../data/desaConfig';
+import useHamletOptions from '../../hooks/useHamletOptions';
+import compressImage from '../../lib/compressImage';
+import MapLocationPicker from '../../components/common/MapLocationPicker';
 import { Button } from '../../components/ui/button';
-import { Card, CardContent } from '../../components/ui/card';
 import { Input } from '../../components/ui/input';
-import { Textarea } from '../../components/ui/textarea';
-import { Label } from '../../components/ui/label';
-import { Progress } from '../../components/ui/progress';
-import { Alert } from '../../components/ui/alert';
-import { 
-  ArrowRight, 
-  ArrowLeft, 
-  Check, 
-  Copy, 
-  Share2, 
-  Search, 
-  ShieldCheck, 
-  Accessibility, 
-  Home, 
-  RotateCcw,
-  Lock,
-  Sparkles,
-  Info,
-  PhoneCall,
-  UserCheck,
-  CheckCircle2,
-  FileText
-} from 'lucide-react';
-import { cn } from '../../lib/utils';
+
+const STEPS = ['Jenis bantuan', 'Pemohon', 'Penerima manfaat', 'Dokumen', 'Tinjau dan kirim'];
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
+const ALLOWED_IMAGE_TYPES = new Set(['image/jpeg', 'image/png']);
+
+const EMPTY_FORM = {
+  reporter_name: '',
+  reporter_phone: '',
+  reporter_relationship: '',
+  is_on_behalf: false,
+  beneficiary_name: '',
+  nik: '',
+  kk_number: '',
+  hamlet_id: '',
+  rt: '',
+  rw: '',
+  address: '',
+  description: '',
+  latitude: null,
+  longitude: null
+};
+
+function retrySeconds(value) {
+  if (!value) return 0;
+  const seconds = Number(value);
+  if (Number.isFinite(seconds)) return Math.max(0, Math.ceil(seconds));
+  const dateSeconds = Math.ceil((Date.parse(value) - Date.now()) / 1000);
+  return Number.isFinite(dateSeconds) ? Math.max(0, dateSeconds) : 0;
+}
+
+function fileExtension(name) {
+  return String(name || '').split('.').pop().toLowerCase();
+}
+
+function isImageFile(file) {
+  return ALLOWED_IMAGE_TYPES.has(file.type) || ['jpg', 'jpeg', 'png'].includes(fileExtension(file.name));
+}
+
+function isPdfFile(file) {
+  return file.type === 'application/pdf' || fileExtension(file.name) === 'pdf';
+}
+
+function requirementGroups(requirements) {
+  const groups = [];
+  const alternativeGroups = new Map();
+  requirements.forEach((requirement) => {
+    if (!requirement.alternative_group) {
+      groups.push({ key: requirement.document_type, alternative: false, items: [requirement] });
+      return;
+    }
+    if (!alternativeGroups.has(requirement.alternative_group)) {
+      const group = {
+        key: `alternative-${requirement.alternative_group}`,
+        alternative: true,
+        items: []
+      };
+      alternativeGroups.set(requirement.alternative_group, group);
+      groups.push(group);
+    }
+    alternativeGroups.get(requirement.alternative_group).items.push(requirement);
+  });
+  return groups;
+}
+
+function maskedIdentity(value) {
+  if (!value) return 'Belum diisi';
+  return `${value.slice(0, 4)}${'*'.repeat(Math.max(0, value.length - 8))}${value.slice(-4)}`;
+}
+
+function formatFieldError(errors, key) {
+  const values = errors[key];
+  return Array.isArray(values) ? values[0] : values;
+}
 
 export default function SubmissionWizardView() {
-  const { requestApplicationOtp, submitApplication, setCurrentView, setActiveTicketNumber, showToast, currentUser } = useApp();
-  const { speak } = useVoice();
-
+  const { setActiveTicketNumber, setCurrentView } = useApp();
+  const { hamlets, loading: hamletsLoading, error: hamletsError } = useHamletOptions();
+  const formRef = useRef(null);
+  const errorSummaryRef = useRef(null);
+  const documentsRef = useRef({});
+  const configRequestRef = useRef(0);
+  const submissionLockRef = useRef(false);
   const [step, setStep] = useState(1);
-  const [createdTicket, setCreatedTicket] = useState(null);
-
-  // Form State
-  const [formData, setFormData] = useState({
-    assistanceType: 'RTLH',
-    dusunId: currentUser?.dusunId || 'kalasan',
-    rt: currentUser?.rt || '01',
-    rw: currentUser?.rw || '01',
-    address: currentUser?.address || '',
-    
-    beneficiaryName: currentUser?.name || '',
-    nik: currentUser?.nik || '',
-    kkNumber: currentUser?.kkNumber || '',
-    phone: currentUser?.phone || '',
-    isUnregistered: false,
-    
-    description: '',
-    photos: [],
-    
-    reporterName: currentUser?.name || '',
-    reporterPhone: currentUser?.phone || '',
-    reporterRelation: 'Diri Sendiri',
-    
-    otp: ''
-  });
-
-  const [errors, setErrors] = useState({});
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isRequestingOtp, setIsRequestingOtp] = useState(false);
+  const [assistanceType, setAssistanceType] = useState('');
+  const [requirements, setRequirements] = useState([]);
+  const [configLoading, setConfigLoading] = useState(false);
+  const [configError, setConfigError] = useState('');
+  const [form, setForm] = useState(EMPTY_FORM);
+  const [otpCode, setOtpCode] = useState('');
   const [otpSent, setOtpSent] = useState(false);
-  const [photoFiles, setPhotoFiles] = useState([]);
+  const [otpCooldown, setOtpCooldown] = useState(0);
+  const [otpBusy, setOtpBusy] = useState(false);
+  const [otpMessage, setOtpMessage] = useState('');
+  const [documents, setDocuments] = useState({});
+  const [documentMessage, setDocumentMessage] = useState('');
+  const [fieldErrors, setFieldErrors] = useState({});
+  const [errorMessage, setErrorMessage] = useState('');
+  const [consent, setConsent] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [success, setSuccess] = useState(null);
+  const [copyMessage, setCopyMessage] = useState('');
 
-  // Speech helper on step change
   useEffect(() => {
-    if (step === 1) speak("Tahap 1: Pilih kategori bantuan sosial yang ingin Anda ajukan.");
-    else if (step === 2) speak("Tahap 2: Masukkan identitas nama, nomor KTP, dan lokasi dusun penerima.");
-    else if (step === 3) speak("Tahap 3: Lampirkan foto dan ceritakan kondisi yang membutuhkan bantuan.");
-    else if (step === 4) speak("Tahap 4: Masukkan nomor WhatsApp untuk menerima kabar status dan konfirmasi permohonan.");
-  }, [step]);
+    documentsRef.current = documents;
+  }, [documents]);
 
-  // Autofill helpers
-  const handleAutoFillUser = () => {
-    if (currentUser) {
-      setFormData(prev => ({
-        ...prev,
-        beneficiaryName: currentUser.name,
-        nik: currentUser.nik || '3506121405850001',
-        kkNumber: currentUser.kkNumber || '3506121008030002',
-        reporterName: currentUser.name,
-        reporterPhone: currentUser.phone || '081234567890',
-        dusunId: currentUser.dusunId || 'kalasan',
-        rt: currentUser.rt || '02',
-        rw: currentUser.rw || '01',
-        address: currentUser.address || 'Dekat Balai Dusun',
-      }));
-      showToast('Data akun Anda berhasil diisikan ke formulir!', 'success');
-    }
-  };
-
-  const handleFillDemo = () => {
-    setPhotoFiles([]);
-    setOtpSent(false);
-    setFormData({
-      assistanceType: 'RTLH',
-      dusunId: 'jaraklor',
-      rt: '03',
-      rw: '01',
-      address: 'Sebelah barat Masjid Nurul Huda, Dusun Jarak Lor',
-      beneficiaryName: 'Bpk. Danang Prasetyo',
-      nik: '3506121405850001',
-      kkNumber: '3506121008030002',
-      phone: '081234567890',
-      isUnregistered: false,
-      description: 'Atap dapur dan ruang tengah bocor parah saat musim hujan. Dinding samping anyaman bambu (gedek) sudah lapuk dan miring.',
-      photos: [
-        'https://images.unsplash.com/photo-1590381105924-c72589b9ef3f?auto=format&fit=crop&q=80&w=800'
-      ],
-      reporterName: 'Danang Prasetyo',
-      reporterPhone: '081234567890',
-      reporterRelation: 'Diri Sendiri',
-      otp: ''
+  useEffect(() => () => {
+    Object.values(documentsRef.current).flat().forEach((item) => {
+      if (item.preview) URL.revokeObjectURL(item.preview);
     });
-    showToast('Contoh data pengajuan berhasil diisikan secara lengkap.', 'info');
-  };
+  }, []);
 
-  // Validation
-  const validateStep = (currentStep) => {
-    const errs = {};
-    if (currentStep === 1) {
-      if (!formData.assistanceType) errs.assistanceType = "Pilih salah satu kategori bantuan";
-    } else if (currentStep === 2) {
-      if (!formData.beneficiaryName.trim()) errs.beneficiaryName = "Nama lengkap penerima wajib diisi";
-      if (!formData.isUnregistered && (!formData.nik || formData.nik.length < 16)) {
-        errs.nik = "Nomor Induk Kependudukan (NIK) harus 16 digit angka (atau centang opsi tanpa KTP)";
-      }
-      if (!formData.dusunId) errs.dusunId = "Pilih wilayah dusun";
-      if (!formData.rt) errs.rt = "Nomor RT wajib diisi";
-      if (!formData.rw) errs.rw = "Nomor RW wajib diisi";
-    } else if (currentStep === 3) {
-      if (!formData.description.trim() || formData.description.length < 10) {
-        errs.description = "Ceritakan kondisi rumah atau kebutuhan alat minimal 10 karakter agar kasun paham";
-      }
-    } else if (currentStep === 4) {
-      if (!formData.reporterName.trim()) errs.reporterName = "Nama pelapor/pemohon wajib diisi";
-      if (!formData.reporterPhone.trim() || formData.reporterPhone.length < 9) {
-        errs.reporterPhone = "Nomor WhatsApp aktif wajib diisi untuk kabar status";
-      }
-      if (!otpSent) errs.otp = "Minta kode verifikasi terlebih dahulu";
-      else if (!/^\d{6}$/.test(formData.otp)) errs.otp = "Kode verifikasi harus 6 digit";
-    }
-    setErrors(errs);
-    return Object.keys(errs).length === 0;
-  };
+  useEffect(() => {
+    if (otpCooldown <= 0) return undefined;
+    const timer = window.setInterval(() => setOtpCooldown((value) => Math.max(0, value - 1)), 1000);
+    return () => window.clearInterval(timer);
+  }, [otpCooldown]);
 
-  const handleNext = () => {
-    if (validateStep(step)) {
-      setStep(prev => prev + 1);
-      window.scrollTo({ top: 40, behavior: 'smooth' });
-    } else {
-      showToast("Lengkapi kolom bertanda merah terlebih dahulu.", "warning");
+  const updateForm = (key, value) => {
+    setForm((current) => ({ ...current, [key]: value }));
+    setFieldErrors((current) => ({ ...current, [key]: undefined }));
+    if (key === 'reporter_phone') {
+      setOtpSent(false);
+      setOtpCode('');
+      setOtpMessage('');
+      setOtpCooldown(0);
     }
   };
 
-  const handleBack = () => {
-    setStep(prev => Math.max(1, prev - 1));
-    window.scrollTo({ top: 40, behavior: 'smooth' });
+  const focusFirstError = () => {
+    window.setTimeout(() => {
+      const field = formRef.current?.querySelector('[aria-invalid="true"]');
+      if (field) field.focus();
+      else errorSummaryRef.current?.focus();
+    }, 0);
   };
 
-  const handleRequestOtp = async () => {
-    if (!formData.reporterName.trim() || formData.reporterPhone.trim().length < 9) {
-      showToast("Isi nama dan nomor WhatsApp yang valid sebelum meminta kode.", "warning");
+  const selectAssistanceType = async (type) => {
+    const requestId = configRequestRef.current + 1;
+    configRequestRef.current = requestId;
+    setAssistanceType(type);
+    setConfigError('');
+    setDocumentMessage('');
+    setFieldErrors({});
+    Object.values(documentsRef.current).flat().forEach((item) => {
+      if (item.preview) URL.revokeObjectURL(item.preview);
+    });
+    setDocuments({});
+    setConfigLoading(true);
+    try {
+      const payload = await apiClient.get(`/public/form-config?type=${encodeURIComponent(type)}`, { auth: false });
+      if (!Array.isArray(payload.data)) throw new Error('Daftar dokumen tidak dapat dimuat.');
+      if (configRequestRef.current === requestId) setRequirements(payload.data);
+    } catch (requestError) {
+      if (configRequestRef.current === requestId) {
+        setRequirements([]);
+        setConfigError(requestError.message || 'Daftar dokumen tidak dapat dimuat.');
+      }
+    } finally {
+      if (configRequestRef.current === requestId) setConfigLoading(false);
+    }
+  };
+
+  const requestOtp = async () => {
+    if (otpBusy || !form.reporter_name.trim() || !form.reporter_phone.trim()) {
+      if (!form.reporter_name.trim()) {
+        setFieldErrors((current) => ({ ...current, reporter_name: ['Nama pemohon wajib diisi.'] }));
+      }
+      if (!form.reporter_phone.trim()) {
+        setFieldErrors((current) => ({ ...current, reporter_phone: ['Nomor WhatsApp wajib diisi.'] }));
+      }
+      focusFirstError();
       return;
     }
-    setIsRequestingOtp(true);
+    setOtpBusy(true);
+    setErrorMessage('');
+    setOtpMessage('');
+    setFieldErrors({});
     try {
-      const response = await requestApplicationOtp(formData.reporterPhone, formData.reporterName);
+      const payload = await apiClient.post('/public/otp/request', {
+        phone: form.reporter_phone.trim(),
+        name: form.reporter_name.trim()
+      }, { auth: false });
       setOtpSent(true);
-      if (import.meta.env.DEV && response.simulation_otp) {
-        setFormData((previous) => ({ ...previous, otp: String(response.simulation_otp) }));
-        showToast(`Kode simulasi server: ${response.simulation_otp}`, "info");
-      } else {
-        showToast("Kode verifikasi dikirim ke WhatsApp Anda.", "success");
+      setOtpCooldown(60);
+      if (import.meta.env.DEV && payload.simulation_otp) {
+        setOtpCode(String(payload.simulation_otp));
       }
-    } catch (error) {
-      showToast(error.message || "Kode verifikasi gagal dikirim.", "error");
+      setOtpMessage(payload.message || 'Kode OTP telah diminta.');
+    } catch (requestError) {
+      setOtpCooldown(retrySeconds(requestError.retryAfter));
+      setErrorMessage(requestError.message || 'Kode OTP tidak dapat diminta.');
+      if (requestError.fieldErrors?.phone) setFieldErrors({ reporter_phone: requestError.fieldErrors.phone });
+      focusFirstError();
     } finally {
-      setIsRequestingOtp(false);
+      setOtpBusy(false);
     }
   };
 
-  const handleFinalSubmit = async (e) => {
-    e.preventDefault();
-    if (!validateStep(4)) {
-      showToast("Lengkapi data kontak Anda sebelum mengirim.", "warning");
+  const maxFilesFor = (requirement) => {
+    const value = Number(requirement.max_files);
+    return Number.isInteger(value) && value > 0 ? value : 5;
+  };
+
+  const handleFilesSelected = async (requirement, event) => {
+    const selected = Array.from(event.target.files || []);
+    event.target.value = '';
+    setDocumentMessage('');
+    setFieldErrors({});
+    if (!selected.length) return;
+
+    const currentFiles = documents[requirement.document_type] || [];
+    const availableSlots = Math.max(0, maxFilesFor(requirement) - currentFiles.length);
+    if (availableSlots === 0) {
+      setDocumentMessage(`Batas berkas untuk ${requirement.label} sudah tercapai.`);
       return;
     }
 
-    setIsSubmitting(true);
+    const nextFiles = [];
+    for (const file of selected.slice(0, availableSlots)) {
+      if (file.size > MAX_FILE_BYTES) {
+        setDocumentMessage(`${file.name}: ukuran berkas awal melebihi 10 MB.`);
+        continue;
+      }
+
+      try {
+        let preparedFile;
+        if (isImageFile(file)) {
+          preparedFile = await compressImage(file);
+        } else if (isPdfFile(file)) {
+          preparedFile = file;
+        } else {
+          setDocumentMessage(`${file.name}: gunakan berkas JPG, PNG, atau PDF.`);
+          continue;
+        }
+
+        if (preparedFile.size > MAX_FILE_BYTES) {
+          setDocumentMessage(`${file.name}: ukuran setelah diproses melebihi 10 MB.`);
+          continue;
+        }
+        nextFiles.push({
+          file: preparedFile,
+          preview: URL.createObjectURL(preparedFile)
+        });
+      } catch (requestError) {
+        setDocumentMessage(requestError.message || `Berkas ${file.name} tidak dapat diproses.`);
+      }
+    }
+
+    if (selected.length > availableSlots) {
+      setDocumentMessage(`Jumlah berkas untuk ${requirement.label} dibatasi ${maxFilesFor(requirement)}.`);
+    }
+    if (nextFiles.length) {
+      setDocuments((current) => ({
+        ...current,
+        [requirement.document_type]: [...(current[requirement.document_type] || []), ...nextFiles]
+      }));
+    }
+  };
+
+  const removeFile = (documentType, index) => {
+    const file = documents[documentType]?.[index];
+    if (file?.preview) URL.revokeObjectURL(file.preview);
+    setDocuments((current) => ({
+      ...current,
+      [documentType]: (current[documentType] || []).filter((_, fileIndex) => fileIndex !== index)
+    }));
+  };
+
+  const validateDocuments = () => {
+    const errors = {};
+    requirementGroups(requirements).forEach((group) => {
+      const eligibleItems = group.items.filter((item) => (
+        !(form.is_on_behalf && ['KTP', 'KK'].includes(item.document_type))
+      ));
+      const required = eligibleItems.some((item) => item.is_required);
+      if (!required) return;
+      const hasAny = eligibleItems.some((item) => (documents[item.document_type] || []).length > 0);
+      if (!hasAny) {
+        errors[`group:${group.key}`] = group.alternative
+          ? 'Unggah minimal satu dokumen dari pilihan ini.'
+          : `Dokumen ${eligibleItems[0]?.label || ''} wajib diunggah.`;
+      }
+    });
+    return errors;
+  };
+
+  const validateStep = () => {
+    const errors = {};
+    if (step === 1) {
+      if (!assistanceType) errors.assistance_type = ['Pilih jenis bantuan terlebih dahulu.'];
+      if (configLoading) errors.assistance_type = ['Tunggu sampai daftar dokumen selesai dimuat.'];
+      if (assistanceType && !requirements.length && !configLoading) {
+        errors.assistance_type = ['Daftar dokumen belum tersedia. Muat ulang jenis bantuan.'];
+      }
+    }
+    if (step === 2) {
+      if (!form.reporter_name.trim()) errors.reporter_name = ['Nama pemohon wajib diisi.'];
+      if (!form.reporter_phone.trim()) errors.reporter_phone = ['Nomor WhatsApp wajib diisi.'];
+      if (form.is_on_behalf && !form.reporter_relationship.trim()) {
+        errors.reporter_relationship = ['Hubungan dengan penerima manfaat wajib diisi.'];
+      }
+      if (!otpSent) errors.otp_code = ['Minta kode OTP terlebih dahulu.'];
+      else if (!/^\d{6}$/.test(otpCode)) errors.otp_code = ['Masukkan kode OTP 6 digit.'];
+    }
+    if (step === 3) {
+      ['beneficiary_name', 'hamlet_id', 'rt', 'rw', 'address', 'description'].forEach((key) => {
+        if (!String(form[key] || '').trim()) errors[key] = ['Bagian ini wajib diisi.'];
+      });
+      if (!form.is_on_behalf && !/^\d{16}$/.test(form.nik)) {
+        errors.nik = ['NIK wajib terdiri dari 16 angka.'];
+      } else if (form.nik && !/^\d{16}$/.test(form.nik)) {
+        errors.nik = ['NIK harus terdiri dari 16 angka.'];
+      }
+      if (!form.is_on_behalf && !/^\d{16}$/.test(form.kk_number)) {
+        errors.kk_number = ['Nomor KK wajib terdiri dari 16 angka.'];
+      } else if (form.kk_number && !/^\d{16}$/.test(form.kk_number)) {
+        errors.kk_number = ['Nomor KK harus terdiri dari 16 angka.'];
+      }
+    }
+    if (step === 4) {
+      Object.assign(errors, validateDocuments());
+    }
+
+    setFieldErrors(errors);
+    setErrorMessage('');
+    if (Object.keys(errors).length) {
+      focusFirstError();
+      return false;
+    }
+    return true;
+  };
+
+  const goNext = () => {
+    if (validateStep()) setStep((current) => Math.min(STEPS.length, current + 1));
+  };
+
+  const goBack = () => {
+    setFieldErrors({});
+    setErrorMessage('');
+    setStep((current) => Math.max(1, current - 1));
+  };
+
+  const submitApplication = async (event) => {
+    event.preventDefault();
+    if (submissionLockRef.current) return;
+    if (!validateStep() || !consent || submitting) {
+      if (!consent) setErrorMessage('Setujui penggunaan data sebelum mengirim pengajuan.');
+      return;
+    }
+
+    submissionLockRef.current = true;
+    setSubmitting(true);
+    setUploadProgress(0);
+    setErrorMessage('');
+    setFieldErrors({});
+
+    const body = new FormData();
+    body.append('assistance_type', assistanceType);
+    body.append('reporter_name', form.reporter_name.trim());
+    body.append('reporter_phone', form.reporter_phone.trim());
+    body.append('reporter_relationship', form.is_on_behalf ? form.reporter_relationship.trim() : 'Diri Sendiri');
+    body.append('is_on_behalf', form.is_on_behalf ? '1' : '0');
+    body.append('beneficiary_name', form.beneficiary_name.trim());
+    if (form.nik) body.append('nik', form.nik);
+    if (form.kk_number) body.append('kk_number', form.kk_number);
+    body.append('hamlet_id', form.hamlet_id);
+    body.append('rt', form.rt);
+    body.append('rw', form.rw);
+    body.append('address', form.address.trim());
+    body.append('description', form.description.trim());
+    body.append('otp_code', otpCode);
+    if (form.latitude !== null && form.longitude !== null) {
+      body.append('latitude', String(form.latitude));
+      body.append('longitude', String(form.longitude));
+    }
+    Object.entries(documents).forEach(([documentType, files]) => {
+      files.forEach(({ file }) => body.append(`documents[${documentType}][]`, file));
+    });
+
     try {
-      const app = await submitApplication(formData, photoFiles);
-      setCreatedTicket(app);
-      speak(`Selamat, pengajuan Anda berhasil terdaftar dengan nomor tiket ${app.ticketNumber}`);
-    } catch (error) {
-      showToast(error.message || "Pengajuan tidak berhasil disimpan ke server.", "error");
+      const payload = await apiClient.post('/public/applications', body, {
+        auth: false,
+        onUploadProgress: setUploadProgress
+      });
+      setSuccess(payload.data);
+      setActiveTicketNumber(payload.data.ticket_number);
+    } catch (requestError) {
+      const errors = { ...(requestError.fieldErrors || {}) };
+      Object.entries(requestError.fieldErrors || {}).forEach(([key, messages]) => {
+        if (!key.startsWith('documents.')) return;
+        const documentType = key.split('.')[1];
+        const documentKey = `documents.${documentType}`;
+        errors[documentKey] = [...(errors[documentKey] || []), ...messages];
+      });
+      setFieldErrors(errors);
+      setErrorMessage(
+        formatFieldError(errors, 'application')
+        || requestError.message
+        || 'Pengajuan tidak dapat dikirim.'
+      );
+      const keys = Object.keys(errors);
+      if (keys.some((key) => key.startsWith('documents'))) setStep(4);
+      else if (keys.some((key) => ['otp_code', 'reporter_name', 'reporter_phone', 'reporter_relationship'].includes(key))) setStep(2);
+      else if (keys.some((key) => ['beneficiary_name', 'nik', 'kk_number', 'hamlet_id', 'rt', 'rw', 'address', 'description'].includes(key))) setStep(3);
+      else if (errors.assistance_type) setStep(1);
+      focusFirstError();
     } finally {
-      setIsSubmitting(false);
+      submissionLockRef.current = false;
+      setSubmitting(false);
     }
   };
 
-  const copyTicket = () => {
-    if (createdTicket) {
-      navigator.clipboard.writeText(createdTicket.ticketNumber);
-      showToast(`Nomor Tiket #${createdTicket.ticketNumber} berhasil disalin!`, "success");
+  const handleFormSubmit = (event) => {
+    if (step < STEPS.length) {
+      event.preventDefault();
+      goNext();
+      return;
+    }
+    submitApplication(event);
+  };
+
+  const copyTicket = async () => {
+    try {
+      await navigator.clipboard.writeText(success.ticket_number);
+      setCopyMessage('Nomor tiket berhasil disalin.');
+    } catch {
+      setCopyMessage('Tidak dapat menyalin otomatis. Silakan pilih dan salin nomor tiket.');
     }
   };
 
-  const stepsList = [
-    { num: 1, title: "Pilih Bantuan", subtitle: "RTLH atau Alat Disabilitas" },
-    { num: 2, title: "Data Penerima & Dusun", subtitle: "Nama, NIK, dan Alamat" },
-    { num: 3, title: "Kondisi & Foto", subtitle: "Cerita kondisi & bukti foto" },
-    { num: 4, title: "Kontak WhatsApp", subtitle: "Nomor untuk kabar status" }
-  ];
+  const openTracking = () => {
+    setCurrentView('lacak');
+  };
 
-  // ---------------- SUCCESS SCREEN ----------------
-  if (createdTicket) {
+  const renderError = (key) => {
+    const message = formatFieldError(fieldErrors, key);
+    return message ? <p className="mt-1 text-sm text-destructive" role="alert">{message}</p> : null;
+  };
+
+  const selectedHamlet = hamlets.find((hamlet) => String(hamlet.id) === String(form.hamlet_id));
+  const groups = requirementGroups(requirements);
+
+  if (success) {
     return (
-      <div className="max-w-2xl mx-auto px-4 py-12 sm:py-16 text-center animate-in zoom-in-95 duration-300">
-        <Card className="border-border rounded-3xl p-6 sm:p-10 space-y-6 shadow-2xl bg-card">
-          
-          <div className="w-16 h-16 rounded-2xl bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 border border-emerald-300 dark:border-emerald-800 flex items-center justify-center mx-auto shadow-md">
-            <Check size={36} className="stroke-[3]" />
-          </div>
-
-          <div className="space-y-2">
-            <span className="inline-block bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 text-xs sm:text-sm px-3.5 py-1 rounded-full font-bold">
-              ✓ Permohonan Berhasil Dikirim
-            </span>
-            <h2 className="text-2xl sm:text-3xl font-extrabold text-foreground tracking-tight">
-              Permohonan Anda Sudah Terdaftar!
-            </h2>
-            <p className="text-sm text-muted-foreground max-w-md mx-auto leading-relaxed">
-              Kabar telah otomatis diteruskan kepada <b>Kepala Dusun {createdTicket.dusunName}</b> untuk peninjauan langsung ke rumah Anda.
-            </p>
-          </div>
-
-          {/* Ticket Display Card */}
-          <div className="bg-gradient-to-br from-emerald-500/10 via-emerald-500/5 to-transparent border-2 border-emerald-500/30 rounded-2xl p-6 sm:p-8 space-y-4">
-            <span className="text-xs font-bold text-muted-foreground uppercase tracking-widest block">
-              Nomor Tiket Anda
-            </span>
-            <div className="text-3xl sm:text-4xl font-black font-mono text-emerald-800 dark:text-emerald-300 tracking-wider">
-              #{createdTicket.ticketNumber}
-            </div>
-            <p className="text-xs sm:text-sm text-muted-foreground">
-              Simpan nomor tiket ini untuk mengecek sejauh mana proses survei kasun dan validasi desa berjalan.
-            </p>
-
-            <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
-              <Button
-                variant="outline"
-                size="default"
-                onClick={copyTicket}
-                className="h-11 px-4 gap-2 font-bold border-border bg-card hover:bg-muted rounded-xl shadow-xs"
-              >
-                <Copy size={16} />
-                <span>Salin Nomor Tiket</span>
-              </Button>
-
-              <Button
-                size="default"
-                onClick={() => {
-                  const text = `Halo, permohonan bantuan sosial SAPA-JARAK Desa Jarak telah terdaftar dengan Nomor Tiket #${createdTicket.ticketNumber} untuk penerima ${createdTicket.beneficiaryName} di Dusun ${createdTicket.dusunName}.`;
-                  window.open(`https://api.whatsapp.com/send?text=${encodeURIComponent(text)}`, '_blank');
-                }}
-                className="h-11 px-4 gap-2 font-bold bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl shadow-xs"
-              >
-                <Share2 size={16} />
-                <span>Bagikan ke WhatsApp</span>
-              </Button>
-            </div>
-          </div>
-
-          <div className="pt-2 flex flex-col sm:flex-row items-stretch justify-center gap-3">
-            <Button
-              size="lg"
-              onClick={() => {
-                setActiveTicketNumber(createdTicket.ticketNumber);
-                setCurrentView('lacak');
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-              className="h-12 px-6 gap-2 text-sm sm:text-base font-bold bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl shadow-md"
-            >
-              <Search size={18} />
-              <span>Lacak Status Permohonan Ini</span>
+      <section className="mx-auto max-w-2xl px-4 py-10 sm:px-6">
+        <div className="rounded-2xl border border-emerald-700/30 bg-card p-6 text-center shadow-sm sm:p-8">
+          <CheckCircle2 size={44} className="mx-auto text-emerald-700" aria-hidden="true" />
+          <h1 className="mt-4 text-2xl font-bold text-foreground">Pengajuan berhasil dikirim</h1>
+          <p className="mt-2 text-sm text-muted-foreground">Simpan nomor tiket ini untuk memantau status pengajuan.</p>
+          <p className="my-5 break-all rounded-lg bg-muted p-4 text-2xl font-bold tracking-wide text-foreground sm:text-3xl">{success.ticket_number}</p>
+          <div className="flex flex-col justify-center gap-2 sm:flex-row">
+            <Button type="button" size="lg" onClick={copyTicket}>
+              <Copy size={16} className="mr-2" aria-hidden="true" /> Salin nomor tiket
             </Button>
-
-            <Button
-              variant="outline"
-              size="lg"
-              onClick={() => {
-                setCurrentView('home');
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-              className="h-12 px-5 text-sm font-bold border-border rounded-xl"
-            >
-              Kembali ke Beranda
-            </Button>
+            <Button type="button" variant="outline" size="lg" onClick={openTracking}>Lacak tiket</Button>
           </div>
-
-        </Card>
-      </div>
+          <p className="mt-4 text-sm text-muted-foreground" aria-live="polite">
+            {copyMessage || 'Nomor tiket juga dikirim melalui WhatsApp jika layanan pesan tersedia.'}
+          </p>
+        </div>
+      </section>
     );
   }
 
-  // ---------------- FORM WIZARD ----------------
   return (
-    <div className="max-w-3xl mx-auto px-4 py-8 sm:py-12 space-y-6">
-      
-      {/* Header & Autofill Tool */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="space-y-1">
-          <span className="inline-block bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 text-xs px-3 py-1 rounded-full font-bold">
-            Formulir Pendaftaran Bantuan
-          </span>
-          <h1 className="text-2xl sm:text-3xl font-extrabold text-foreground tracking-tight">
-            Pengajuan Bantuan Sosial Warga
-          </h1>
-          <p className="text-sm text-muted-foreground">
-            Layanan pengajuan resmi Desa Jarak. Gratis dan diproses berjenjang secara adil.
-          </p>
-        </div>
+    <section className="mx-auto max-w-4xl px-4 py-6 sm:px-6 sm:py-10">
+      <header className="mb-5">
+        <p className="text-sm font-semibold text-emerald-800 dark:text-emerald-300">Pengajuan bantuan</p>
+        <h1 className="mt-1 text-2xl font-bold text-foreground">Form pengajuan warga</h1>
+        <p className="mt-2 rounded-lg bg-muted/50 p-3 text-sm text-muted-foreground">
+          Draf dan berkas hanya tersimpan sementara di halaman ini. Jika tab ditutup atau halaman dimuat ulang, isian dan berkas akan hilang.
+        </p>
+      </header>
 
-        {/* Quick Fill Action */}
-        <div className="flex items-center gap-2 self-start sm:self-auto">
-          {currentUser ? (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={handleAutoFillUser}
-              className="h-9 gap-1.5 text-xs font-bold border-emerald-600/40 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950 rounded-xl"
-            >
-              <UserCheck size={14} /> Gunakan Data Akun Saya
+      <ol className="mb-5 grid grid-cols-2 gap-2 sm:grid-cols-5" aria-label="Tahapan formulir">
+        {STEPS.map((label, index) => (
+          <li key={label} aria-current={step === index + 1 ? 'step' : undefined} className={`rounded-lg border p-2 text-xs ${step === index + 1 ? 'border-primary bg-primary/5 font-semibold text-foreground' : 'border-border text-muted-foreground'}`}>
+            <span className="mr-1 font-bold">{index + 1}.</span>{label}
+          </li>
+        ))}
+      </ol>
+
+      <form ref={formRef} onSubmit={handleFormSubmit} noValidate className="rounded-2xl border border-border bg-card p-4 shadow-sm sm:p-6">
+        {errorMessage && (
+          <div ref={errorSummaryRef} tabIndex={-1} className="mb-4 rounded-lg border border-destructive/50 bg-destructive/5 p-3 text-sm text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-ring" role="alert" aria-live="assertive">
+            {errorMessage}
+          </div>
+        )}
+
+        {step === 1 && (
+          <div className="space-y-4">
+            <div>
+              <h2 className="text-lg font-bold text-foreground">Pilih jenis bantuan</h2>
+              <p className="mt-1 text-sm text-muted-foreground">Pilih layanan yang sesuai dengan kebutuhan penerima manfaat.</p>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {Object.entries(ASSISTANCE_TYPES).map(([type, config]) => (
+                <button
+                  key={type}
+                  type="button"
+                  aria-pressed={assistanceType === type}
+                  aria-invalid={Boolean(fieldErrors.assistance_type)}
+                  aria-describedby="assistance-type-error"
+                  onClick={() => selectAssistanceType(type)}
+                  className={`min-h-24 rounded-xl border p-4 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${assistanceType === type ? 'border-emerald-700 bg-emerald-50 dark:bg-emerald-950/30' : 'border-border hover:bg-muted/40'}`}
+                >
+                  <span className="block font-bold text-foreground">{type === 'RTLH' ? 'RTLH' : 'Disabilitas'}</span>
+                  <span className="mt-1 block text-sm text-muted-foreground">{config.label}</span>
+                  <span className="mt-2 block text-xs text-muted-foreground">
+                    {type === 'RTLH'
+                      ? 'Untuk warga yang membutuhkan perbaikan rumah.'
+                      : 'Untuk warga penyandang disabilitas yang membutuhkan dukungan.'}
+                  </span>
+                </button>
+              ))}
+            </div>
+            {configLoading && <p role="status" className="text-sm text-muted-foreground">Memuat daftar dokumen...</p>}
+            {configError && <p role="alert" className="text-sm text-destructive">{configError}</p>}
+            {assistanceType && !configLoading && requirements.length > 0 && (
+              <div className="rounded-lg bg-muted/40 p-3">
+                <h3 className="text-sm font-semibold text-foreground">Dokumen yang diminta</h3>
+                <ul className="mt-2 list-inside list-disc space-y-1 text-sm text-muted-foreground">
+                  {requirements.map((requirement) => (
+                    <li key={requirement.document_type}>
+                      {requirement.label}{requirement.is_required ? ' (wajib)' : ' (opsional)'}
+                      {requirement.alternative_group ? ' — dapat menjadi pilihan alternatif' : ''}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            <div id="assistance-type-error">{renderError('assistance_type')}</div>
+          </div>
+        )}
+
+        {step === 2 && (
+          <div className="space-y-4">
+            <div>
+              <h2 className="text-lg font-bold text-foreground">Data pemohon</h2>
+              <p className="mt-1 text-sm text-muted-foreground">Kode OTP dikirim ke nomor WhatsApp pemohon.</p>
+            </div>
+            <div>
+              <label htmlFor="reporter-name" className="mb-1 block text-sm font-medium">Nama pemohon</label>
+              <Input id="reporter-name" autoComplete="name" value={form.reporter_name} onChange={(event) => updateForm('reporter_name', event.target.value)} aria-invalid={Boolean(fieldErrors.reporter_name)} aria-describedby="reporter-name-error" />
+              <div id="reporter-name-error">{renderError('reporter_name')}</div>
+            </div>
+            <div>
+              <label htmlFor="reporter-phone" className="mb-1 block text-sm font-medium">Nomor WhatsApp</label>
+              <Input id="reporter-phone" type="tel" inputMode="tel" autoComplete="tel" value={form.reporter_phone} onChange={(event) => updateForm('reporter_phone', event.target.value)} aria-invalid={Boolean(fieldErrors.reporter_phone)} aria-describedby="reporter-phone-error" />
+              <div id="reporter-phone-error">{renderError('reporter_phone')}</div>
+            </div>
+            <label className="flex min-h-11 items-start gap-3 rounded-lg border border-border p-3 text-sm">
+              <input
+                type="checkbox"
+                className="mt-1 h-4 w-4 accent-emerald-700"
+                checked={form.is_on_behalf}
+                onChange={(event) => {
+                  updateForm('is_on_behalf', event.target.checked);
+                  if (!event.target.checked) updateForm('reporter_relationship', '');
+                }}
+              />
+              <span>Saya mengajukan atas nama orang lain</span>
+            </label>
+            {form.is_on_behalf && (
+              <div>
+                <label htmlFor="reporter-relationship" className="mb-1 block text-sm font-medium">Hubungan dengan penerima manfaat</label>
+                <Input id="reporter-relationship" value={form.reporter_relationship} onChange={(event) => updateForm('reporter_relationship', event.target.value)} aria-invalid={Boolean(fieldErrors.reporter_relationship)} aria-describedby="reporter-relationship-error" />
+                <div id="reporter-relationship-error">{renderError('reporter_relationship')}</div>
+              </div>
+            )}
+            <div className="rounded-lg border border-border p-3">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                <div className="flex-1">
+                  <label htmlFor="public-otp" className="mb-1 block text-sm font-medium">Kode OTP 6 digit</label>
+                  <Input
+                    id="public-otp"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    pattern="[0-9]{6}"
+                    value={otpCode}
+                    onChange={(event) => setOtpCode(event.target.value.replace(/\D/g, '').slice(0, 6))}
+                    aria-invalid={Boolean(fieldErrors.otp_code)}
+                    aria-describedby="public-otp-error"
+                  />
+                </div>
+                <Button type="button" variant="outline" size="lg" disabled={otpBusy || otpCooldown > 0} onClick={requestOtp}>
+                  {otpCooldown > 0 ? `Kirim ulang (${otpCooldown} dtk)` : otpSent ? 'Kirim ulang OTP' : 'Kirim OTP'}
+                </Button>
+              </div>
+              <div id="public-otp-error" aria-live="polite">{renderError('otp_code')}</div>
+              {otpMessage && <p className="mt-1 text-sm text-muted-foreground" role="status">{otpMessage}</p>}
+            </div>
+          </div>
+        )}
+
+        {step === 3 && (
+          <div className="space-y-4">
+            <div>
+              <h2 className="text-lg font-bold text-foreground">Data penerima manfaat</h2>
+              <p className="mt-1 text-sm text-muted-foreground">Kolom NIK, KK, KTP, dan KK dapat dikosongkan jika pengajuan atas nama orang lain.</p>
+            </div>
+            <div>
+              <label htmlFor="beneficiary-name" className="mb-1 block text-sm font-medium">Nama penerima manfaat</label>
+              <Input id="beneficiary-name" autoComplete="off" value={form.beneficiary_name} onChange={(event) => updateForm('beneficiary_name', event.target.value)} aria-invalid={Boolean(fieldErrors.beneficiary_name)} aria-describedby="beneficiary-name-error" />
+              <div id="beneficiary-name-error">{renderError('beneficiary_name')}</div>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor="beneficiary-nik" className="mb-1 block text-sm font-medium">NIK {form.is_on_behalf ? '(opsional)' : ''}</label>
+                <Input id="beneficiary-nik" inputMode="numeric" autoComplete="off" maxLength={16} value={form.nik} onChange={(event) => updateForm('nik', event.target.value.replace(/\D/g, '').slice(0, 16))} aria-invalid={Boolean(fieldErrors.nik)} aria-describedby="beneficiary-nik-error" />
+                <div id="beneficiary-nik-error">{renderError('nik')}</div>
+              </div>
+              <div>
+                <label htmlFor="beneficiary-kk" className="mb-1 block text-sm font-medium">Nomor KK {form.is_on_behalf ? '(opsional)' : ''}</label>
+                <Input id="beneficiary-kk" inputMode="numeric" autoComplete="off" maxLength={16} value={form.kk_number} onChange={(event) => updateForm('kk_number', event.target.value.replace(/\D/g, '').slice(0, 16))} aria-invalid={Boolean(fieldErrors.kk_number)} aria-describedby="beneficiary-kk-error" />
+                <div id="beneficiary-kk-error">{renderError('kk_number')}</div>
+              </div>
+            </div>
+            <div>
+              <label htmlFor="beneficiary-hamlet" className="mb-1 block text-sm font-medium">Dusun</label>
+              <select
+                id="beneficiary-hamlet"
+                value={form.hamlet_id}
+                onChange={(event) => {
+                  setForm((current) => ({ ...current, hamlet_id: event.target.value, rt: '', rw: '' }));
+                  setFieldErrors((current) => ({ ...current, hamlet_id: undefined, rt: undefined, rw: undefined }));
+                }}
+                aria-invalid={Boolean(fieldErrors.hamlet_id)}
+                aria-describedby="beneficiary-hamlet-error"
+                className="min-h-11 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                disabled={hamletsLoading}
+              >
+                <option value="">{hamletsLoading ? 'Memuat dusun...' : 'Pilih dusun'}</option>
+                {hamlets.map((hamlet) => <option key={hamlet.id} value={hamlet.id}>{hamlet.name}</option>)}
+              </select>
+              {hamletsError && <p role="alert" className="mt-1 text-sm text-destructive">{hamletsError}</p>}
+              <div id="beneficiary-hamlet-error">{renderError('hamlet_id')}</div>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              {['rt', 'rw'].map((key) => {
+                const values = selectedHamlet?.[`${key}_values`];
+                const options = Array.isArray(values) ? values : [];
+                return (
+                  <div key={key}>
+                    <label htmlFor={`beneficiary-${key}`} className="mb-1 block text-sm font-medium">{key.toUpperCase()}</label>
+                    {options.length ? (
+                      <select
+                        id={`beneficiary-${key}`}
+                        value={form[key]}
+                        onChange={(event) => updateForm(key, event.target.value)}
+                        aria-invalid={Boolean(fieldErrors[key])}
+                        aria-describedby={`beneficiary-${key}-error`}
+                        className="min-h-11 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <option value="">Pilih {key.toUpperCase()}</option>
+                        {options.map((value) => {
+                          const option = typeof value === 'object' ? value.value : value;
+                          return <option key={String(option)} value={option}>{typeof value === 'object' ? value.label || option : option}</option>;
+                        })}
+                      </select>
+                    ) : (
+                      <Input id={`beneficiary-${key}`} inputMode="numeric" value={form[key]} onChange={(event) => updateForm(key, event.target.value)} aria-invalid={Boolean(fieldErrors[key])} aria-describedby={`beneficiary-${key}-error`} />
+                    )}
+                    <div id={`beneficiary-${key}-error`}>{renderError(key)}</div>
+                  </div>
+                );
+              })}
+            </div>
+            <div>
+              <label htmlFor="beneficiary-address" className="mb-1 block text-sm font-medium">Alamat</label>
+              <textarea id="beneficiary-address" rows={3} value={form.address} onChange={(event) => updateForm('address', event.target.value)} aria-invalid={Boolean(fieldErrors.address)} aria-describedby="beneficiary-address-error" className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+              <div id="beneficiary-address-error">{renderError('address')}</div>
+            </div>
+            <div>
+              <label htmlFor="beneficiary-description" className="mb-1 block text-sm font-medium">Deskripsi kebutuhan</label>
+              <textarea id="beneficiary-description" rows={4} value={form.description} onChange={(event) => updateForm('description', event.target.value)} aria-invalid={Boolean(fieldErrors.description)} aria-describedby="beneficiary-description-error" className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+              <div id="beneficiary-description-error">{renderError('description')}</div>
+            </div>
+            <MapLocationPicker
+              coordinates={form.latitude === null ? null : { lat: form.latitude, lng: form.longitude }}
+              onChange={(coordinates) => setForm((current) => ({
+                ...current,
+                latitude: coordinates?.lat ?? null,
+                longitude: coordinates?.lng ?? null
+              }))}
+            />
+          </div>
+        )}
+
+        {step === 4 && (
+          <div className="space-y-4">
+            <div>
+              <h2 className="text-lg font-bold text-foreground">Unggah dokumen</h2>
+              <p className="mt-1 text-sm text-muted-foreground">Format JPG, PNG, atau PDF; maksimal 10 MB per berkas. Foto dikompresi sebelum diunggah.</p>
+            </div>
+            {groups.map((group, groupIndex) => (
+              <fieldset key={group.key} className="space-y-3 rounded-lg border border-border p-3">
+                <legend className="px-1 text-sm font-semibold text-foreground">
+                  {group.alternative ? 'Unggah salah satu dokumen berikut' : group.items[0].label}
+                </legend>
+                {group.alternative && <p className="text-xs text-muted-foreground">Pilih minimal satu dokumen dari kelompok ini.</p>}
+                {group.items.map((requirement) => {
+                  const exempt = form.is_on_behalf && ['KTP', 'KK'].includes(requirement.document_type);
+                  const required = Boolean(requirement.is_required && !exempt && !group.alternative);
+                  const limit = maxFilesFor(requirement);
+                  const files = documents[requirement.document_type] || [];
+                  const docError = fieldErrors[`documents.${requirement.document_type}`];
+                  return (
+                    <div key={requirement.document_type} className="space-y-2 rounded-md bg-muted/30 p-3">
+                      <div>
+                        <label htmlFor={`document-${requirement.document_type}`} className="block text-sm font-medium text-foreground">
+                          {requirement.label}{group.alternative ? '' : required ? ' (wajib)' : ' (opsional)'}
+                          {exempt && ' (opsional untuk pengajuan atas nama orang lain)'}
+                        </label>
+                        <p className="mt-1 text-xs text-muted-foreground">Maksimal {limit} berkas.</p>
+                      </div>
+                      <input
+                        id={`document-${requirement.document_type}`}
+                        type="file"
+                        accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf"
+                        multiple
+                        onChange={(event) => handleFilesSelected(requirement, event)}
+                        aria-invalid={Boolean(docError || fieldErrors[`group:${group.key}`])}
+                        aria-describedby={[
+                          Array.isArray(docError) ? `document-error-${groupIndex}-${requirement.document_type}` : null,
+                          fieldErrors[`group:${group.key}`] ? `document-group-error-${groupIndex}` : null
+                        ].filter(Boolean).join(' ') || undefined}
+                        className="min-h-11 w-full rounded-md border border-input bg-background p-2 text-sm text-foreground file:mr-3 file:min-h-8 file:rounded-md file:border-0 file:bg-muted file:px-3 file:text-sm"
+                      />
+                      {Array.isArray(docError) && (
+                        <p id={`document-error-${groupIndex}-${requirement.document_type}`} role="alert" className="text-sm text-destructive">
+                          {docError[0]}
+                        </p>
+                      )}
+                      {files.map((item, index) => (
+                        <div key={`${item.file.name}-${index}`} className="flex items-center gap-3 rounded-md border border-border bg-background p-2">
+                          {item.preview ? (
+                            item.file.type.startsWith('image/') ? (
+                              <img src={item.preview} alt={`Pratinjau ${requirement.label}`} className="h-14 w-14 rounded object-cover" />
+                            ) : (
+                              <a
+                                href={item.preview}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="flex min-h-14 min-w-14 flex-col items-center justify-center rounded border border-border p-1 text-xs text-primary underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                              >
+                                <FileText size={22} aria-hidden="true" />
+                                Pratinjau PDF
+                              </a>
+                            )
+                          ) : (
+                            <FileText size={28} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+                          )}
+                          <span className="min-w-0 flex-1 break-all text-xs text-foreground">{item.file.name}</span>
+                          <Button type="button" variant="outline" size="lg" onClick={() => removeFile(requirement.document_type, index)}>Hapus</Button>
+                        </div>
+                      ))}
+                    </div>
+                  );
+                })}
+                {fieldErrors[`group:${group.key}`] && (
+                  <p id={`document-group-error-${groupIndex}`} className="text-sm text-destructive" role="alert">{fieldErrors[`group:${group.key}`]}</p>
+                )}
+              </fieldset>
+            ))}
+            {documentMessage && <p className="text-sm text-destructive" role="alert" aria-live="polite">{documentMessage}</p>}
+            {renderError('documents')}
+          </div>
+        )}
+
+        {step === 5 && (
+          <div className="space-y-4">
+            <div>
+              <h2 className="text-lg font-bold text-foreground">Tinjau dan kirim</h2>
+              <p className="mt-1 text-sm text-muted-foreground">Periksa kembali ringkasan berikut sebelum mengirim.</p>
+            </div>
+            <dl className="grid gap-3 rounded-lg bg-muted/30 p-4 sm:grid-cols-2">
+              <div><dt className="text-xs text-muted-foreground">Jenis bantuan</dt><dd className="mt-1 text-sm font-medium">{ASSISTANCE_TYPES[assistanceType]?.label}</dd></div>
+              <div><dt className="text-xs text-muted-foreground">Pemohon</dt><dd className="mt-1 text-sm font-medium">{form.reporter_name}</dd></div>
+              <div><dt className="text-xs text-muted-foreground">Nomor WhatsApp</dt><dd className="mt-1 text-sm font-medium">{form.reporter_phone}</dd></div>
+              <div><dt className="text-xs text-muted-foreground">Penerima manfaat</dt><dd className="mt-1 text-sm font-medium">{form.beneficiary_name}</dd></div>
+              <div><dt className="text-xs text-muted-foreground">NIK</dt><dd className="mt-1 text-sm font-medium">{maskedIdentity(form.nik)}</dd></div>
+              <div><dt className="text-xs text-muted-foreground">Nomor KK</dt><dd className="mt-1 text-sm font-medium">{maskedIdentity(form.kk_number)}</dd></div>
+              <div><dt className="text-xs text-muted-foreground">Dusun</dt><dd className="mt-1 text-sm font-medium">{selectedHamlet?.name || 'Belum dipilih'}</dd></div>
+              <div><dt className="text-xs text-muted-foreground">Alamat</dt><dd className="mt-1 break-words text-sm font-medium">{form.address}</dd></div>
+              <div className="sm:col-span-2"><dt className="text-xs text-muted-foreground">Deskripsi kebutuhan</dt><dd className="mt-1 break-words text-sm font-medium">{form.description}</dd></div>
+              <div className="sm:col-span-2">
+                <dt className="text-xs text-muted-foreground">Dokumen</dt>
+                <dd className="mt-1 text-sm font-medium">
+                  {Object.values(documents).flat().length
+                    ? Object.values(documents).flat().map((item) => item.file.name).join(', ')
+                    : 'Tidak ada berkas dipilih'}
+                </dd>
+              </div>
+            </dl>
+            <label className="flex min-h-12 items-start gap-3 rounded-lg border border-border p-3 text-sm">
+              <input type="checkbox" className="mt-1 h-4 w-4 accent-emerald-700" checked={consent} onChange={(event) => setConsent(event.target.checked)} />
+              <span>Data digunakan untuk memproses pengajuan, dilihat Kasun dan Pemerintah Desa, lalu diteruskan ke dinas terkait.</span>
+            </label>
+            <p className="text-xs text-muted-foreground">Persetujuan ini menjadi syarat pengiriman pada halaman ini.</p>
+            {submitting && (
+              <div>
+                <label htmlFor="upload-progress" className="mb-1 block text-sm font-medium">Progres unggah: {uploadProgress}%</label>
+                <progress id="upload-progress" className="h-3 w-full accent-emerald-700" max="100" value={uploadProgress}>{uploadProgress}%</progress>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="mt-6 flex flex-col-reverse justify-between gap-2 border-t border-border pt-4 sm:flex-row">
+          <Button type="button" variant="outline" size="lg" onClick={goBack} disabled={step === 1 || submitting}>
+            <ChevronLeft size={16} className="mr-1" aria-hidden="true" /> Kembali
+          </Button>
+          {step < STEPS.length ? (
+            <Button type="button" size="lg" onClick={goNext} disabled={configLoading}>
+              Lanjut <ChevronRight size={16} className="ml-1" aria-hidden="true" />
             </Button>
           ) : (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={handleFillDemo}
-              className="h-9 gap-1.5 text-xs font-bold border-border bg-card hover:bg-muted text-muted-foreground rounded-xl"
-            >
-              <Sparkles size={14} className="text-amber-500" /> Isi Contoh Demo Cepat
+            <Button type="submit" size="lg" disabled={submitting || !consent}>
+              {submitting ? `Mengirim ${uploadProgress}%...` : 'Kirim pengajuan'}
             </Button>
           )}
         </div>
-      </div>
-
-      {/* Stepper Card */}
-      <Card className="border-border rounded-2xl p-4 sm:p-5 shadow-xs bg-card">
-        <div className="grid grid-cols-4 gap-2 text-center">
-          {stepsList.map((s) => {
-            const isDone = step > s.num;
-            const isCurrent = step === s.num;
-            return (
-              <div key={s.num} className="flex flex-col items-center space-y-2">
-                <div 
-                  className={cn(
-                    "w-9 h-9 rounded-xl flex items-center justify-center font-extrabold text-sm transition-all",
-                    isDone 
-                      ? "bg-emerald-700 text-white shadow-xs" 
-                      : isCurrent 
-                      ? "bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200 ring-2 ring-emerald-600 shadow-sm" 
-                      : "bg-muted text-muted-foreground border border-border"
-                  )}
-                >
-                  {isDone ? <Check size={18} className="stroke-[3]" /> : s.num}
-                </div>
-                <div className="hidden sm:block">
-                  <div className={cn("text-xs font-bold", isCurrent ? "text-foreground" : "text-muted-foreground")}>
-                    {s.title}
-                  </div>
-                  <div className="text-[11px] text-muted-foreground truncate max-w-[120px]">
-                    {s.subtitle}
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-
-        <div className="mt-4">
-          <Progress value={((step - 1) / 3) * 100} className="h-2 bg-muted" />
-        </div>
-      </Card>
-
-      {/* Main Step Form Card */}
-      <Card className="border-border rounded-3xl shadow-lg bg-card overflow-hidden">
-        <CardContent className="p-6 sm:p-8 space-y-6">
-          
-          {/* STEP 1: Pilih Kategori Bantuan */}
-          {step === 1 && (
-            <div className="space-y-6 animate-in fade-in-0 duration-200">
-              <div className="border-b border-border pb-4">
-                <h2 className="text-lg font-bold text-foreground">Tahap 1: Pilih Jenis Bantuan</h2>
-                <p className="text-sm text-muted-foreground mt-0.5">
-                  Klik salah satu bantuan di bawah ini yang sesuai dengan kebutuhan Anda atau warga.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                
-                {/* Option RTLH */}
-                <div 
-                  onClick={() => setFormData({ ...formData, assistanceType: 'RTLH' })}
-                  className={cn(
-                    "p-6 rounded-2xl border-2 cursor-pointer transition-all flex flex-col justify-between space-y-4",
-                    formData.assistanceType === 'RTLH' 
-                      ? "border-emerald-600 bg-emerald-50/80 dark:bg-emerald-950/40 shadow-md ring-2 ring-emerald-600/30" 
-                      : "border-border bg-card hover:bg-muted/40"
-                  )}
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="w-12 h-12 rounded-xl bg-emerald-100 dark:bg-emerald-950 text-emerald-700 dark:text-emerald-300 flex items-center justify-center font-bold">
-                      <Home size={26} />
-                    </div>
-                    {formData.assistanceType === 'RTLH' && (
-                      <span className="w-6 h-6 rounded-full bg-emerald-700 text-white flex items-center justify-center">
-                        <Check size={14} className="stroke-[3]" />
-                      </span>
-                    )}
-                  </div>
-                  <div>
-                    <h3 className="text-base sm:text-lg font-extrabold text-foreground">
-                      Rehabilitasi Rumah (RTLH)
-                    </h3>
-                    <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed mt-1.5">
-                      Bantuan material semen, bata, genteng/asbes, kayu, dan sanitasi bagi rumah tidak layak huni dengan kerusakan atap, dinding bambu lapuk, atau lantai tanah.
-                    </p>
-                  </div>
-                </div>
-
-                {/* Option Disabilitas */}
-                <div 
-                  onClick={() => setFormData({ ...formData, assistanceType: 'DISABILITAS' })}
-                  className={cn(
-                    "p-6 rounded-2xl border-2 cursor-pointer transition-all flex flex-col justify-between space-y-4",
-                    formData.assistanceType === 'DISABILITAS' 
-                      ? "border-sky-600 bg-sky-50/80 dark:bg-sky-950/40 shadow-md ring-2 ring-sky-600/30" 
-                      : "border-border bg-card hover:bg-muted/40"
-                  )}
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="w-12 h-12 rounded-xl bg-sky-100 dark:bg-sky-950 text-sky-700 dark:text-sky-300 flex items-center justify-center font-bold">
-                      <Accessibility size={26} />
-                    </div>
-                    {formData.assistanceType === 'DISABILITAS' && (
-                      <span className="w-6 h-6 rounded-full bg-sky-700 text-white flex items-center justify-center">
-                        <Check size={14} className="stroke-[3]" />
-                      </span>
-                    )}
-                  </div>
-                  <div>
-                    <h3 className="text-base sm:text-lg font-extrabold text-foreground">
-                      Alat Bantu Disabilitas & Lansia
-                    </h3>
-                    <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed mt-1.5">
-                      Penyediaan alat mobilitas seperti kursi roda (standar/CP), kruk ketiak, walker roda, tongkat, atau alat bantu dengar bagi lansia dan disabilitas fisik.
-                    </p>
-                  </div>
-                </div>
-
-              </div>
-            </div>
-          )}
-
-          {/* STEP 2: Data Penerima & Lokasi Dusun */}
-          {step === 2 && (
-            <div className="space-y-6 animate-in fade-in-0 duration-200">
-              <div className="border-b border-border pb-4">
-                <h2 className="text-lg font-bold text-foreground">Tahap 2: Data Calon Penerima & Wilayah Dusun</h2>
-                <p className="text-sm text-muted-foreground mt-0.5">
-                  Isi data warga yang membutuhkan bantuan sosial dan tentukan lokasi tempat tinggalnya.
-                </p>
-              </div>
-
-              {/* Special notice for unregistered elders */}
-              <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 flex items-start gap-3">
-                <input
-                  type="checkbox"
-                  id="unreg-check"
-                  checked={formData.isUnregistered}
-                  onChange={(e) => setFormData({ ...formData, isUnregistered: e.target.checked })}
-                  className="mt-1 w-5 h-5 rounded border-amber-400 text-amber-600 focus:ring-amber-500 cursor-pointer"
-                />
-                <label htmlFor="unreg-check" className="text-xs sm:text-sm text-amber-950 dark:text-amber-200 cursor-pointer">
-                  <span className="font-bold block">Penerima belum punya fisik KTP / Lansia sebatang kara?</span>
-                  Centang opsi ini jika warga belum memiliki berkas KTP/KK. Pengajuan tetap diproses dan Kasun akan mendampingi administrasi kependudukan saat survei.
-                </label>
-              </div>
-
-              <div className="space-y-4">
-                
-                <div className="space-y-1.5">
-                  <Label htmlFor="beneficiaryName" className="text-sm font-bold text-foreground">
-                    Nama Lengkap Penerima Manfaat <span className="text-rose-600">*</span>
-                  </Label>
-                  <Input
-                    id="beneficiaryName"
-                    type="text"
-                    placeholder="Contoh: Danang Prasetyo atau Mbah Sutinah"
-                    value={formData.beneficiaryName}
-                    onChange={(e) => setFormData({ ...formData, beneficiaryName: e.target.value })}
-                    className="h-12 text-sm sm:text-base rounded-xl"
-                  />
-                  {errors.beneficiaryName && <p className="text-xs text-rose-600 font-bold">{errors.beneficiaryName}</p>}
-                </div>
-
-                {!formData.isUnregistered && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div className="space-y-1.5">
-                      <Label htmlFor="nik" className="text-sm font-bold text-foreground">
-                        Nomor Induk Kependudukan (NIK 16 Digit) <span className="text-rose-600">*</span>
-                      </Label>
-                      <Input
-                        id="nik"
-                        type="text"
-                        maxLength={16}
-                        placeholder="350612xxxxxxxxxx"
-                        value={formData.nik}
-                        onChange={(e) => setFormData({ ...formData, nik: e.target.value.replace(/\D/g, '') })}
-                        className="h-12 text-sm sm:text-base font-mono rounded-xl"
-                      />
-                      {errors.nik && <p className="text-xs text-rose-600 font-bold">{errors.nik}</p>}
-                    </div>
-
-                    <div className="space-y-1.5">
-                      <Label htmlFor="kkNumber" className="text-sm font-bold text-foreground">
-                        Nomor Kartu Keluarga (KK 16 Digit - Opsional)
-                      </Label>
-                      <Input
-                        id="kkNumber"
-                        type="text"
-                        maxLength={16}
-                        placeholder="350612xxxxxxxxxx"
-                        value={formData.kkNumber}
-                        onChange={(e) => setFormData({ ...formData, kkNumber: e.target.value.replace(/\D/g, '') })}
-                        className="h-12 text-sm sm:text-base font-mono rounded-xl"
-                      />
-                    </div>
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2">
-                  <div className="sm:col-span-1 space-y-1.5">
-                    <Label htmlFor="dusunId" className="text-sm font-bold text-foreground">
-                      Wilayah Dusun <span className="text-rose-600">*</span>
-                    </Label>
-                    <select
-                      id="dusunId"
-                      value={formData.dusunId}
-                      onChange={(e) => setFormData({ ...formData, dusunId: e.target.value })}
-                      className="h-12 w-full rounded-xl border border-input bg-background px-3 text-sm font-semibold text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
-                    >
-                      {DUSUN_LIST.map((d) => (
-                        <option key={d.id} value={d.id}>
-                          Dusun {d.name} (Kasun: {d.kasunName.split(' ')[0]})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label htmlFor="rt" className="text-sm font-bold text-foreground">
-                      Nomor RT <span className="text-rose-600">*</span>
-                    </Label>
-                    <Input
-                      id="rt"
-                      type="text"
-                      placeholder="Contoh: 02"
-                      value={formData.rt}
-                      onChange={(e) => setFormData({ ...formData, rt: e.target.value })}
-                      className="h-12 text-sm sm:text-base rounded-xl"
-                    />
-                    {errors.rt && <p className="text-xs text-rose-600 font-bold">{errors.rt}</p>}
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label htmlFor="rw" className="text-sm font-bold text-foreground">
-                      Nomor RW <span className="text-rose-600">*</span>
-                    </Label>
-                    <Input
-                      id="rw"
-                      type="text"
-                      placeholder="Contoh: 01"
-                      value={formData.rw}
-                      onChange={(e) => setFormData({ ...formData, rw: e.target.value })}
-                      className="h-12 text-sm sm:text-base rounded-xl"
-                    />
-                    {errors.rw && <p className="text-xs text-rose-600 font-bold">{errors.rw}</p>}
-                  </div>
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label htmlFor="address" className="text-sm font-bold text-foreground">
-                    Patokan Alamat Rumah / Petunjuk Jalan
-                  </Label>
-                  <Input
-                    id="address"
-                    type="text"
-                    placeholder="Contoh: Depan musholla Al-Ikhlas, timur pos kamling RT 02"
-                    value={formData.address}
-                    onChange={(e) => setFormData({ ...formData, address: e.target.value })}
-                    className="h-12 text-sm sm:text-base rounded-xl"
-                  />
-                </div>
-
-              </div>
-            </div>
-          )}
-
-          {/* STEP 3: Kondisi Faktual & Lampiran Foto */}
-          {step === 3 && (
-            <div className="space-y-6 animate-in fade-in-0 duration-200">
-              <div className="border-b border-border pb-4">
-                <h2 className="text-lg font-bold text-foreground">Tahap 3: Cerita Kondisi & Lampiran Foto</h2>
-                <p className="text-sm text-muted-foreground mt-0.5">
-                  Jelaskan kondisi fisik rumah atau kebutuhan alat mobilitas agar Kepala Dusun dapat mempersiapkan peninjauan.
-                </p>
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="description" className="text-sm font-bold text-foreground">
-                  Uraian Kondisi Lapangan <span className="text-rose-600">*</span>
-                </Label>
-                <Textarea
-                  id="description"
-                  rows={4}
-                  placeholder="Contoh: Atap rumah bagian dapur dan ruang tamu bocor parah saat hujan. Dinding bambu lapuk termakan rayap. Calon penerima seorang lansia dan membutuhkan bantuan perbaikan mendesak..."
-                  value={formData.description}
-                  onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                  className="text-sm sm:text-base rounded-2xl p-4 leading-relaxed"
-                />
-                {errors.description && <p className="text-xs text-rose-600 font-bold">{errors.description}</p>}
-              </div>
-
-              <div className="space-y-2 pt-2">
-                <Label className="text-sm font-bold text-foreground block">
-                  Unggah Foto Kondisi Rumah / Penerima (Opsional tetapi Dianjurkan)
-                </Label>
-                <p className="text-xs text-muted-foreground">
-                  Foto memudahkan Kepala Dusun mengenali lokasi dan tingkat kerusakan sebelum datang ke rumah.
-                </p>
-                <ImageUploader
-                  photos={formData.photos}
-                  onChange={(newPhotos) => setFormData({ ...formData, photos: newPhotos })}
-                  photoFiles={photoFiles}
-                  onPhotoFilesChange={setPhotoFiles}
-                />
-              </div>
-            </div>
-          )}
-
-          {/* STEP 4: Kontak WhatsApp & Konfirmasi */}
-          {step === 4 && (
-            <form onSubmit={handleFinalSubmit} className="space-y-6 animate-in fade-in-0 duration-200">
-              <div className="border-b border-border pb-4">
-                <h2 className="text-lg font-bold text-foreground">Tahap 4: Kontak WhatsApp & Konfirmasi Pengajuan</h2>
-                <p className="text-sm text-muted-foreground mt-0.5">
-                  Nomor WhatsApp ini akan menerima pemberitahuan setiap ada pembaruan status dari desa.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                
-                <div className="space-y-1.5">
-                  <Label htmlFor="reporterName" className="text-sm font-bold text-foreground">
-                    Nama Pemohon / Pelapor <span className="text-rose-600">*</span>
-                  </Label>
-                  <Input
-                    id="reporterName"
-                    type="text"
-                    placeholder="Nama Anda"
-                    value={formData.reporterName}
-                    onChange={(e) => setFormData({ ...formData, reporterName: e.target.value })}
-                    className="h-12 text-sm sm:text-base rounded-xl"
-                  />
-                  {errors.reporterName && <p className="text-xs text-rose-600 font-bold">{errors.reporterName}</p>}
-                </div>
-
-                <div className="space-y-1.5">
-                  <Label htmlFor="reporterRelation" className="text-sm font-bold text-foreground">
-                    Hubungan dengan Calon Penerima
-                  </Label>
-                  <select
-                    id="reporterRelation"
-                    value={formData.reporterRelation}
-                    onChange={(e) => setFormData({ ...formData, reporterRelation: e.target.value })}
-                    className="h-12 w-full rounded-xl border border-input bg-background px-3 text-sm font-semibold text-foreground shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600"
-                  >
-                    <option value="Diri Sendiri">Diri Sendiri (Penerima Langsung)</option>
-                    <option value="Keluarga / Anak">Keluarga / Anak Kandung</option>
-                    <option value="Tetangga Sekitar">Tetangga Dekat</option>
-                    <option value="Pengurus RT / RW">Pengurus RT / RW</option>
-                    <option value="Relawan Sosial">Relawan Sosial Desa</option>
-                  </select>
-                </div>
-
-                <div className="sm:col-span-2 space-y-1.5">
-                  <Label htmlFor="reporterPhone" className="text-sm font-bold text-foreground">
-                    Nomor WhatsApp Aktif <span className="text-rose-600">*</span>
-                  </Label>
-                  <Input
-                    id="reporterPhone"
-                    type="tel"
-                    placeholder="Contoh: 081234567890"
-                    value={formData.reporterPhone}
-                    onChange={(e) => {
-                      setFormData({ ...formData, reporterPhone: e.target.value, otp: '' });
-                      setOtpSent(false);
-                    }}
-                    className="h-12 text-sm sm:text-base font-mono rounded-xl"
-                  />
-                  <p className="text-xs text-muted-foreground">
-                    Nomor tiket dan kabar survei Kepala Dusun akan dikirimkan otomatis ke WhatsApp ini.
-                  </p>
-                  {errors.reporterPhone && <p className="text-xs text-rose-600 font-bold">{errors.reporterPhone}</p>}
-                </div>
-
-                <div className="sm:col-span-2 space-y-2 rounded-xl border border-border p-4">
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-                    <div className="flex-1 space-y-1.5">
-                      <Label htmlFor="application-otp" className="text-sm font-bold text-foreground">
-                        Kode Verifikasi <span className="text-rose-600">*</span>
-                      </Label>
-                      <Input
-                        id="application-otp"
-                        type="text"
-                        inputMode="numeric"
-                        autoComplete="one-time-code"
-                        maxLength={6}
-                        placeholder="Masukkan 6 digit kode"
-                        value={formData.otp}
-                        onChange={(e) => setFormData({ ...formData, otp: e.target.value.replace(/\D/g, '').slice(0, 6) })}
-                        className="h-11 font-mono tracking-[0.3em]"
-                      />
-                    </div>
-                    <Button type="button" variant="outline" disabled={isRequestingOtp} onClick={handleRequestOtp} className="h-11 shrink-0">
-                      {isRequestingOtp ? 'Mengirim...' : otpSent ? 'Kirim ulang kode' : 'Kirim kode verifikasi'}
-                    </Button>
-                  </div>
-                  {errors.otp && <p className="text-xs font-bold text-rose-600">{errors.otp}</p>}
-                  <p className="text-xs text-muted-foreground">Kode diperlukan agar pengajuan diterima server dan diteruskan ke antrean Kasun.</p>
-                </div>
-
-              </div>
-
-              {/* Summary Review Card */}
-              <div className="p-5 rounded-2xl bg-muted/40 border border-border space-y-2.5 text-xs sm:text-sm">
-                <span className="font-extrabold text-foreground block">Ringkasan Data Permohonan:</span>
-                <div className="grid grid-cols-2 gap-2 text-muted-foreground">
-                  <div>Jenis Bantuan: <b className="text-foreground">{formData.assistanceType === 'RTLH' ? 'Rehabilitasi Rumah (RTLH)' : 'Alat Disabilitas'}</b></div>
-                  <div>Wilayah: <b className="text-foreground">Dusun {DUSUN_LIST.find(d => d.id === formData.dusunId)?.name || formData.dusunId}</b></div>
-                  <div>Penerima: <b className="text-foreground">{formData.beneficiaryName || '-'}</b></div>
-                  <div>Pelapor: <b className="text-foreground">{formData.reporterName || '-'} ({formData.reporterRelation})</b></div>
-                </div>
-              </div>
-
-              <Button
-                type="submit"
-                disabled={isSubmitting}
-                className="w-full h-13 text-base font-bold bg-emerald-700 hover:bg-emerald-800 text-white rounded-2xl shadow-lg gap-2"
-              >
-                {isSubmitting ? (
-                  <span>Mengirimkan Permohonan...</span>
-                ) : (
-                  <>
-                    <CheckCircle2 size={20} />
-                    <span>Kirim Permohonan & Dapatkan Nomor Tiket</span>
-                  </>
-                )}
-              </Button>
-            </form>
-          )}
-
-          {/* Stepper Navigation Buttons (Step 1-3) */}
-          {step < 4 && (
-            <div className="pt-6 border-t border-border flex items-center justify-between">
-              {step > 1 ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={handleBack}
-                  className="h-12 px-5 gap-2 text-sm font-bold border-border rounded-xl"
-                >
-                  <ArrowLeft size={16} />
-                  <span>Sebelumnya</span>
-                </Button>
-              ) : <div />}
-
-              <Button
-                type="button"
-                onClick={handleNext}
-                className="h-12 px-6 gap-2 text-sm sm:text-base font-bold bg-emerald-700 hover:bg-emerald-800 text-white rounded-xl shadow-md"
-              >
-                <span>Lanjut ke Tahap {step + 1}</span>
-                <ArrowRight size={16} />
-              </Button>
-            </div>
-          )}
-
-        </CardContent>
-      </Card>
-
-    </div>
+      </form>
+    </section>
   );
 }

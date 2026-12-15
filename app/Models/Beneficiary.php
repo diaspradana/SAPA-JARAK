@@ -4,6 +4,8 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Beneficiary extends Model
 {
@@ -26,29 +28,14 @@ class Beneficiary extends Model
         'is_unregistered' => 'boolean',
     ];
 
-    public function hamlet()
+    public function hamlet(): BelongsTo
     {
         return $this->belongsTo(Hamlet::class);
     }
 
-    public function applications()
+    public function applications(): HasMany
     {
         return $this->hasMany(Application::class);
     }
 
-    /**
-     * Get masked name for public transparency (e.g. Bpk. S*****)
-     */
-    public function getMaskedNameAttribute(): string
-    {
-        $name = trim($this->name);
-        if (empty($name)) return 'Warga Desa Jarak';
-
-        $words = explode(' ', $name);
-        $first = $words[0];
-        if (count($words) > 1) {
-            return $first . ' ' . substr($words[1], 0, 1) . '*****';
-        }
-        return substr($first, 0, 2) . '*****';
-    }
 }

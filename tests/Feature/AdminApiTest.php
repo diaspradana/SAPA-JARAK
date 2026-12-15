@@ -5,9 +5,11 @@ namespace Tests\Feature;
 use Tests\TestCase;
 use App\Models\User;
 use App\Models\Hamlet;
+use App\Models\Beneficiary;
+use App\Models\Application;
+use App\Models\Verification;
 use App\Models\Setting;
 use App\Models\AuditLog;
-use App\Services\ScoringService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Laravel\Sanctum\Sanctum;
 
@@ -16,7 +18,7 @@ class AdminApiTest extends TestCase
     use RefreshDatabase;
 
     protected User $admin;
-    protected User $kades;
+    protected User $desaAdmin;
     protected User $kasun;
     protected Hamlet $hamletKalasan;
 
@@ -32,7 +34,7 @@ class AdminApiTest extends TestCase
             'status' => 'active',
         ]);
 
-        $this->admin = User::create([
+        $this->admin = User::query()->forceCreate([
             'name' => 'Administrator SAPA-JARAK',
             'email' => 'admin@jarak-kediri.desa.id',
             'phone' => '081234567000',
@@ -41,16 +43,16 @@ class AdminApiTest extends TestCase
             'status' => 'active',
         ]);
 
-        $this->kades = User::create([
-            'name' => 'Bpk. Drs. H. Supriyadi (Kepala Desa)',
-            'email' => 'kades@jarak-kediri.desa.id',
-            'phone' => '081234567003',
+        $this->desaAdmin = User::query()->forceCreate([
+            'name' => 'Sekretaris Desa',
+            'email' => 'sekdes@jarak-kediri.desa.id',
+            'phone' => '081234567002',
             'password' => bcrypt('password'),
-            'role' => 'kades',
+            'role' => 'admin',
             'status' => 'active',
         ]);
 
-        $this->kasun = User::create([
+        $this->kasun = User::query()->forceCreate([
             'name' => 'Bpk. Agus Santoso (Kasun Kalasan)',
             'email' => 'kasun.kalasan@jarak-kediri.desa.id',
             'phone' => '081234567803',
@@ -59,6 +61,17 @@ class AdminApiTest extends TestCase
             'hamlet_id' => $this->hamletKalasan->id,
             'status' => 'active',
         ]);
+    }
+
+    public function test_user_role_and_application_status_are_not_mass_assignable(): void
+    {
+        $this->kasun->fill(['role' => 'admin']);
+        $this->assertSame('kasun', $this->kasun->role);
+
+        $application = new Application();
+        $application->status = 'SUBMITTED';
+        $application->fill(['status' => 'REJECTED']);
+        $this->assertSame('SUBMITTED', $application->status?->value);
     }
 
     public function test_unauthenticated_request_to_admin_endpoints_returns_401(): void
@@ -76,7 +89,7 @@ class AdminApiTest extends TestCase
         $responseAudit->assertStatus(401);
     }
 
-    public function test_forbidden_for_non_admin_or_kades_users(): void
+    public function test_forbidden_for_non_admin_users(): void
     {
         Sanctum::actingAs($this->kasun, ['role:kasun', '*']);
 
@@ -98,13 +111,62 @@ class AdminApiTest extends TestCase
             'data' => [
                 'users' => ['total', 'active', 'inactive', 'by_role'],
                 'hamlets' => ['total', 'active'],
-                'applications' => ['total', 'submitted', 'approved', 'completed', 'rejected'],
+                'applications' => ['total', 'submitted', 'surveyed', 'needs_completion', 'verified', 'forwarded', 'rejected'],
                 'audit_logs' => ['total', 'today'],
                 'storage' => ['total_files', 'total_bytes'],
                 'village_profile',
-                'scoring',
             ],
         ]);
+    }
+
+    public function test_admin_desa_accounts_can_view_complete_forwarded_disability_application(): void
+    {
+        $beneficiary = Beneficiary::create([
+            'name' => 'Ibu Siti Aminah',
+            'nik' => '3506121405850001',
+            'kk_number' => '3506121008030002',
+            'hamlet_id' => $this->hamletKalasan->id,
+            'rt' => '03',
+            'rw' => '02',
+            'address' => 'Dusun Kalasan Timur',
+        ]);
+        $application = Application::query()->forceCreate([
+            'ticket_number' => '#JRK-KLS-2026-001',
+            'beneficiary_id' => $beneficiary->id,
+            'hamlet_id' => $this->hamletKalasan->id,
+            'assistance_type' => 'DISABILITAS',
+            'status' => 'FORWARDED',
+            'description' => 'Membutuhkan kursi roda untuk mobilitas sehari-hari.',
+            'submitted_at' => now(),
+        ]);
+        Verification::create([
+            'application_id' => $application->id,
+            'verifier_id' => $this->kasun->id,
+            'answers' => ['disabilityLevel' => 'sedang_ketergantungan'],
+            'recommendation' => 'LAYAK_DITERUSKAN',
+            'notes' => 'Kebutuhan telah diverifikasi di lapangan.',
+            'surveyed_at' => now(),
+        ]);
+
+        foreach ([$this->admin, $this->desaAdmin] as $user) {
+            Sanctum::actingAs($user, ["role:{$user->role}", '*']);
+
+            $this->getJson('/api/desa/dashboard?status=FORWARDED')
+                ->assertOk()
+                ->assertJsonPath('data.0.assistance_type', 'DISABILITAS')
+                ->assertJsonPath('data.0.status', 'FORWARDED')
+                ->assertJsonPath('data.0.beneficiary_name', 'Ibu Siti Aminah')
+                ->assertJsonPath('data.0.nik_masked', '350612****')
+                ->assertJsonPath('data.0.hamlet.name', 'Dusun Kalasan')
+                ->assertJsonMissingPath('data.0.beneficiary.nik')
+                ->assertJsonMissingPath('data.0.latest_verification')
+                ->assertDontSee('3506121405850001', false);
+
+            $this->getJson("/api/desa/applications/{$application->id}")
+                ->assertOk()
+                ->assertJsonPath('data.beneficiary.nik', '3506121405850001')
+                ->assertJsonPath('data.surveys.0.answers.0.value', 'sedang_ketergantungan');
+        }
     }
 
     public function test_admin_can_list_users_with_filters(): void
@@ -120,7 +182,7 @@ class AdminApiTest extends TestCase
         ]);
     }
 
-    public function test_admin_can_create_new_apparatus_user(): void
+    public function test_admin_cannot_bypass_invitation_to_create_another_admin(): void
     {
         Sanctum::actingAs($this->admin, ['role:admin', '*']);
 
@@ -129,25 +191,42 @@ class AdminApiTest extends TestCase
             'email' => 'sekdes.baru@jarak-kediri.desa.id',
             'phone' => '081234567999',
             'password' => 'secret123',
-            'role' => 'sekdes',
+            'role' => 'admin',
             'status' => 'active',
         ];
 
         $response = $this->postJson('/api/admin/users', $payload);
-        $response->assertStatus(201);
-        $response->assertJson([
-            'success' => true,
-        ]);
-
-        $this->assertDatabaseHas('users', [
+        $response->assertUnprocessable()
+            ->assertJsonValidationErrors(['role']);
+        $this->assertDatabaseMissing('users', [
             'email' => 'sekdes.baru@jarak-kediri.desa.id',
-            'role' => 'sekdes',
         ]);
+    }
 
-        $this->assertDatabaseHas('audit_logs', [
-            'action' => 'USER_CREATED',
-            'entity_type' => User::class,
-        ]);
+    public function test_admin_cannot_create_or_assign_legacy_officer_roles(): void
+    {
+        Sanctum::actingAs($this->admin, ['role:admin', '*']);
+
+        foreach (['kades', 'sekdes', 'kasi_kesra'] as $index => $legacyRole) {
+            $this->postJson('/api/admin/users', [
+                'name' => "Legacy role {$legacyRole}",
+                'email' => "legacy{$index}@jarak-kediri.desa.id",
+                'phone' => "0812345679{$index}0",
+                'password' => 'secret123',
+                'role' => $legacyRole,
+            ])->assertUnprocessable()
+                ->assertJsonValidationErrors(['role']);
+        }
+
+        $this->putJson("/api/admin/users/{$this->desaAdmin->id}", [
+            'role' => 'kades',
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors(['role']);
+
+        $this->putJson("/api/admin/users/{$this->desaAdmin->id}", [
+            'role' => 'kasun',
+        ])->assertUnprocessable()
+            ->assertJsonValidationErrors(['role']);
     }
 
     public function test_admin_cannot_create_user_with_duplicate_email_or_phone(): void
@@ -159,7 +238,7 @@ class AdminApiTest extends TestCase
             'email' => 'admin@jarak-kediri.desa.id', // Already exists
             'phone' => '081299999999',
             'password' => 'secret123',
-            'role' => 'admin',
+            'role' => 'public',
         ];
 
         $response = $this->postJson('/api/admin/users', $payload);
@@ -211,7 +290,7 @@ class AdminApiTest extends TestCase
     {
         Sanctum::actingAs($this->admin, ['role:admin', '*']);
 
-        $userToDelete = User::create([
+        $userToDelete = User::query()->forceCreate([
             'name' => 'Staf Magang',
             'email' => 'magang@jarak.desa.id',
             'phone' => '081298765432',
@@ -227,6 +306,267 @@ class AdminApiTest extends TestCase
             'action' => 'USER_DELETED',
             'entity_id' => $userToDelete->id,
         ]);
+    }
+
+    public function test_admin_can_create_and_list_scoped_kasun_accounts(): void
+    {
+        Sanctum::actingAs($this->admin, ['role:admin', '*']);
+        $hamlet = Hamlet::create([
+            'name' => 'Dusun Jarak Lor',
+            'code' => 'JRL',
+            'status' => 'active',
+        ]);
+
+        $response = $this->postJson('/api/admin/managed-accounts/kasun', [
+            'name' => 'Kasun Baru',
+            'email' => 'kasun.baru@jarak-kediri.desa.id',
+            'phone' => '081234567901',
+            'password' => 'secure-pass-123',
+            'hamlet_id' => $hamlet->id,
+            'status' => 'active',
+        ]);
+
+        $response->assertCreated()
+            ->assertJsonPath('data.role', 'kasun')
+            ->assertJsonPath('data.hamlet.id', $hamlet->id);
+        $this->assertDatabaseHas('users', [
+            'email' => 'kasun.baru@jarak-kediri.desa.id',
+            'role' => 'kasun',
+            'hamlet_id' => $hamlet->id,
+        ]);
+        $this->assertDatabaseHas('hamlets', [
+            'id' => $hamlet->id,
+            'head_name' => 'Kasun Baru',
+            'head_phone' => '081234567901',
+        ]);
+
+        $list = $this->getJson('/api/admin/managed-accounts/kasun');
+        $list->assertOk()
+            ->assertJsonPath('data.0.role', 'kasun')
+            ->assertJsonMissing(['password' => 'secure-pass-123']);
+    }
+
+    public function test_admin_can_create_update_and_delete_warga_accounts(): void
+    {
+        Sanctum::actingAs($this->admin, ['role:admin', '*']);
+        Beneficiary::create([
+            'name' => 'Warga Sumber Opsi',
+            'hamlet_id' => $this->hamletKalasan->id,
+            'rt' => '01',
+            'rw' => '02',
+            'address' => 'Dusun Kalasan',
+        ]);
+
+        $create = $this->postJson('/api/admin/managed-accounts/warga', [
+            'name' => 'Warga Baru',
+            'email' => 'warga.baru@example.test',
+            'phone' => '081234567904',
+            'password' => 'secure-pass-123',
+            'hamlet_id' => $this->hamletKalasan->id,
+            'nik' => '3506010101010003',
+            'kk_number' => '3506010101010004',
+            'rt' => '01',
+            'rw' => '02',
+            'address' => 'Dusun Kalasan',
+        ]);
+        $create->assertCreated()->assertJsonPath('data.role', 'public');
+        $wargaId = $create->json('data.id');
+        $this->assertDatabaseHas('users', [
+            'id' => $wargaId,
+            'hamlet_id' => $this->hamletKalasan->id,
+            'nik' => '3506010101010003',
+            'kk_number' => '3506010101010004',
+            'address' => 'Dusun Kalasan',
+        ]);
+
+        $this->deleteJson("/api/admin/managed-accounts/warga/{$wargaId}")
+            ->assertUnprocessable()
+            ->assertJsonPath('message', 'Hanya akun nonaktif yang dapat dihapus.');
+
+        $this->putJson("/api/admin/managed-accounts/warga/{$wargaId}", [
+            'name' => 'Warga Diperbarui',
+            'status' => 'inactive',
+        ])->assertOk()->assertJsonPath('data.status', 'inactive');
+
+        $this->deleteJson("/api/admin/managed-accounts/warga/{$wargaId}")
+            ->assertOk();
+        $this->assertDatabaseMissing('users', ['id' => $wargaId]);
+    }
+
+    public function test_admin_can_only_delete_inactive_kasun_accounts(): void
+    {
+        Sanctum::actingAs($this->admin, ['role:admin', '*']);
+
+        $this->deleteJson("/api/admin/managed-accounts/kasun/{$this->kasun->id}")
+            ->assertUnprocessable()
+            ->assertJsonPath('message', 'Hanya akun nonaktif yang dapat dihapus.');
+        $this->assertDatabaseHas('users', ['id' => $this->kasun->id]);
+
+        $this->kasun->update(['status' => 'inactive']);
+        $this->deleteJson("/api/admin/managed-accounts/kasun/{$this->kasun->id}")
+            ->assertOk();
+        $this->assertDatabaseMissing('users', ['id' => $this->kasun->id]);
+    }
+
+    public function test_admin_cannot_create_warga_account_without_required_identity_fields(): void
+    {
+        Sanctum::actingAs($this->admin, ['role:admin', '*']);
+
+        $response = $this->postJson('/api/admin/managed-accounts/warga', [
+            'name' => 'Warga Belum Lengkap',
+            'phone' => '081234567906',
+            'password' => 'secure-pass-123',
+        ]);
+
+        $response->assertUnprocessable()
+            ->assertJsonValidationErrors(['hamlet_id', 'nik', 'kk_number', 'rt', 'rw', 'address']);
+        $this->assertDatabaseMissing('users', ['phone' => '081234567906']);
+    }
+
+    public function test_admin_can_read_update_and_delete_other_admin_accounts(): void
+    {
+        Sanctum::actingAs($this->admin, ['role:admin', '*']);
+        $otherAdmin = User::query()->forceCreate([
+            'name' => 'Administrator Kedua',
+            'email' => 'admin.kedua@jarak-kediri.desa.id',
+            'phone' => '081234567905',
+            'password' => bcrypt('password'),
+            'role' => 'admin',
+            'status' => 'active',
+        ]);
+
+        $this->getJson('/api/admin/managed-accounts/admin')
+            ->assertOk()
+            ->assertJsonFragment(['id' => $otherAdmin->id, 'role' => 'admin']);
+
+        $this->putJson("/api/admin/managed-accounts/admin/{$otherAdmin->id}", [
+            'name' => 'Administrator Diperbarui',
+        ])->assertOk();
+        $this->assertDatabaseHas('users', [
+            'id' => $otherAdmin->id,
+            'name' => 'Administrator Diperbarui',
+        ]);
+
+        $this->deleteJson("/api/admin/managed-accounts/admin/{$otherAdmin->id}")
+            ->assertOk();
+        $this->assertDatabaseMissing('users', ['id' => $otherAdmin->id]);
+    }
+
+    public function test_active_kasun_account_cannot_be_duplicated_for_same_hamlet(): void
+    {
+        Sanctum::actingAs($this->admin, ['role:admin', '*']);
+
+        $response = $this->postJson('/api/admin/managed-accounts/kasun', [
+            'name' => 'Kasun Duplikat',
+            'phone' => '081234567902',
+            'password' => 'secure-pass-123',
+            'hamlet_id' => $this->hamletKalasan->id,
+        ]);
+
+        $response->assertStatus(422)
+            ->assertJsonValidationErrors(['hamlet_id']);
+        $this->assertDatabaseMissing('users', ['phone' => '081234567902']);
+    }
+
+    public function test_non_admin_roles_cannot_read_or_manage_admin_accounts(): void
+    {
+        Sanctum::actingAs($this->kasun, ['role:kasun', '*']);
+
+        $this->getJson('/api/admin/managed-accounts/admin')->assertForbidden();
+        $this->putJson("/api/admin/managed-accounts/admin/{$this->admin->id}", [
+            'name' => 'Unauthorized Change',
+        ])->assertForbidden();
+    }
+
+    public function test_scoped_account_routes_cannot_change_another_account_type(): void
+    {
+        Sanctum::actingAs($this->admin, ['role:admin', '*']);
+
+        $this->putJson("/api/admin/managed-accounts/warga/{$this->kasun->id}", [
+            'name' => 'Wrong Scope',
+        ])->assertNotFound();
+        $this->assertDatabaseHas('users', [
+            'id' => $this->kasun->id,
+            'name' => 'Bpk. Agus Santoso (Kasun Kalasan)',
+        ]);
+    }
+
+    public function test_admin_accounts_cannot_be_created_through_managed_account_routes(): void
+    {
+        Sanctum::actingAs($this->admin, ['role:admin', '*']);
+
+        $this->postJson('/api/admin/managed-accounts/admin', [
+            'name' => 'New Administrator',
+            'phone' => '081234567903',
+            'password' => 'secure-pass-123',
+        ])->assertStatus(405);
+    }
+
+    public function test_admin_cannot_deactivate_self_through_managed_account_routes(): void
+    {
+        Sanctum::actingAs($this->admin, ['role:admin', '*']);
+
+        $this->putJson("/api/admin/managed-accounts/admin/{$this->admin->id}", [
+            'status' => 'inactive',
+        ])->assertStatus(422);
+
+        $this->assertDatabaseHas('users', [
+            'id' => $this->admin->id,
+            'status' => 'active',
+        ]);
+    }
+
+    public function test_admin_password_reset_updates_hash_revokes_sessions_and_records_no_password(): void
+    {
+        Sanctum::actingAs($this->admin, ['role:admin', '*']);
+        $warga = User::query()->forceCreate([
+            'name' => 'Warga Reset',
+            'email' => 'warga.reset@example.test',
+            'phone' => '081234567912',
+            'password' => bcrypt('old-password'),
+            'role' => 'public',
+            'status' => 'active',
+        ]);
+        $warga->createToken('citizen-session');
+
+        $this->putJson("/api/admin/managed-accounts/warga/{$warga->id}", [
+            'password' => 'new-password-123',
+        ])->assertOk();
+
+        $warga->refresh();
+        $this->assertTrue(password_verify('new-password-123', $warga->password));
+        $this->assertSame(0, $warga->tokens()->count());
+        $passwordAudit = AuditLog::where('action', 'USER_PASSWORD_RESET')
+            ->where('entity_id', $warga->id)
+            ->firstOrFail();
+        $this->assertStringNotContainsString('new-password-123', json_encode([
+            $passwordAudit->old_values,
+            $passwordAudit->new_values,
+        ]));
+    }
+
+    public function test_audit_logs_can_be_filtered_to_admin_activity_only(): void
+    {
+        Sanctum::actingAs($this->admin, ['role:admin', '*']);
+        AuditLog::create([
+            'user_id' => $this->admin->id,
+            'actor_name' => $this->admin->name,
+            'action' => 'ADMIN_ONLY_ACTIVITY',
+            'entity_type' => User::class,
+            'entity_id' => $this->admin->id,
+        ]);
+        AuditLog::create([
+            'user_id' => $this->kasun->id,
+            'actor_name' => $this->kasun->name,
+            'action' => 'KASUN_ACTIVITY',
+            'entity_type' => User::class,
+            'entity_id' => $this->kasun->id,
+        ]);
+
+        $this->getJson('/api/admin/audit-logs?user_role=admin')
+            ->assertOk()
+            ->assertJsonFragment(['action' => 'ADMIN_ONLY_ACTIVITY'])
+            ->assertJsonMissing(['action' => 'KASUN_ACTIVITY']);
     }
 
     public function test_admin_can_manage_hamlets(): void
@@ -280,12 +620,7 @@ class AdminApiTest extends TestCase
         // Update settings
         $settingsPayload = [
             'village.office_phone' => '(0354) 9999999',
-            'scoring.rtlh_weights' => [
-                'dinding' => 30,
-                'lantai' => 30,
-                'atap' => 20,
-                'mck' => 20,
-            ],
+            'letter.signatory_name' => 'Nama Kepala Desa',
             'notification.whatsapp_enabled' => false,
         ];
 
@@ -295,7 +630,7 @@ class AdminApiTest extends TestCase
         $response->assertStatus(200);
 
         $this->assertEquals('(0354) 9999999', Setting::get('village.office_phone'));
-        $this->assertEquals(30, Setting::get('scoring.rtlh_weights')['dinding']);
+        $this->assertEquals('Nama Kepala Desa', Setting::get('letter.signatory_name'));
         $this->assertFalse(Setting::get('notification.whatsapp_enabled'));
 
         $this->assertDatabaseHas('audit_logs', [
@@ -306,38 +641,6 @@ class AdminApiTest extends TestCase
         $responseSingle = $this->getJson('/api/admin/settings/village.office_phone');
         $responseSingle->assertStatus(200);
         $responseSingle->assertJsonPath('value', '(0354) 9999999');
-    }
-
-    public function test_scoring_service_dynamically_adapts_to_updated_settings(): void
-    {
-        $scoringService = new ScoringService();
-
-        // 1. Default weights (25 each)
-        $defaultScore = $scoringService->calculateRtlhScore([
-            'dinding_rusak' => true, // 25
-            'lantai_tanah' => true,  // 25
-            'atap_bocor' => false,   // 0
-            'tidak_ada_mck' => false // 0
-        ]);
-        $this->assertEquals(50, $defaultScore['total_score']);
-        $this->assertTrue($defaultScore['is_eligible']);
-
-        // 2. Admin adjusts weights: dinding becomes 40, others 20
-        Setting::set('scoring.rtlh_weights', [
-            'dinding' => 40,
-            'lantai' => 20,
-            'atap' => 20,
-            'mck' => 20,
-        ], 'scoring', 'json');
-
-        $updatedScore = $scoringService->calculateRtlhScore([
-            'dinding_rusak' => true, // now 40
-            'lantai_tanah' => true,  // now 20
-            'atap_bocor' => false,   // 0
-            'tidak_ada_mck' => false // 0
-        ]);
-        $this->assertEquals(60, $updatedScore['total_score']);
-        $this->assertEquals('SEDANG', $updatedScore['urgency']);
     }
 
     public function test_admin_can_view_and_filter_audit_logs(): void

@@ -2,185 +2,281 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Enums\ApplicationStatus;
 use App\Http\Controllers\Controller;
-use Illuminate\Http\Request;
+use App\Http\Requests\Api\CompleteApplicationDataRequest;
+use App\Http\Requests\Api\SubmitKasunSurveyRequest;
+use App\Http\Resources\KasunApplicationDetailResource;
+use App\Http\Resources\KasunApplicationSummaryResource;
 use App\Models\Application;
+use App\Models\AuditLog;
+use App\Models\SurveyCriterion;
+use App\Models\Verification;
+use App\Policies\ApplicationPolicy;
+use App\Services\ExportService;
 use App\Services\VerificationService;
-use App\Services\WhatsAppNotificationService;
+use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 class KasunController extends Controller
 {
-    protected VerificationService $verificationService;
-    protected WhatsAppNotificationService $whatsappService;
-
-    public function __construct(VerificationService $verificationService, WhatsAppNotificationService $whatsappService)
-    {
-        $this->verificationService = $verificationService;
-        $this->whatsappService = $whatsappService;
+    public function __construct(
+        private VerificationService $verificationService,
+        private ApplicationPolicy $applicationPolicy
+    ) {
     }
 
-    /**
-     * Get queue of applications for Kasun workspace.
-     */
     public function queue(Request $request)
     {
         $user = $request->user();
         abort_unless($user && $user->role === 'kasun', 403, 'Antrean survei hanya dapat diakses akun Kasun.');
-        $query = Application::with([
-            'beneficiary',
-            'hamlet',
-            'latestVerification.verifier',
-            'documents' => fn ($documents) => $documents->where('visibility', 'PUBLIC_MASKED'),
-            'auditLogs' => fn ($logs) => $logs->latest(),
+        abort_unless($user->hamlet_id, 403, 'Akun Kasun belum memiliki wilayah dusun yang ditetapkan.');
+
+        $validated = $request->validate([
+            'status' => [
+                'sometimes',
+                Rule::in([
+                    ApplicationStatus::SUBMITTED->value,
+                    ApplicationStatus::NEEDS_COMPLETION->value,
+                ]),
+            ],
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
+        ], [
+            'status.in' => 'Status antrean tidak valid.',
+            'per_page.min' => 'Jumlah per halaman minimal 1.',
+            'per_page.max' => 'Jumlah per halaman maksimal 100.',
         ]);
 
-        if ($user->role === 'kasun') {
-            abort_unless($user->hamlet_id, 403, 'Akun Kasun belum memiliki wilayah dusun yang ditetapkan.');
-            $query->where('hamlet_id', $user->hamlet_id);
-        } elseif ($request->has('hamlet_id')) {
-            $query->where('hamlet_id', $request->input('hamlet_id'));
+        $baseQuery = Application::query()
+            ->where('hamlet_id', $user->hamlet_id)
+            ->whereIn('status', [
+                ApplicationStatus::SUBMITTED->value,
+                ApplicationStatus::NEEDS_COMPLETION->value,
+            ]);
+        $counts = (clone $baseQuery)
+            ->selectRaw('status, COUNT(*) as aggregate')
+            ->groupBy('status')
+            ->pluck('aggregate', 'status');
+
+        $query = (clone $baseQuery)->with('beneficiary');
+        if (isset($validated['status'])) {
+            $query->where('status', $validated['status']);
         }
 
-        if ($request->has('status')) {
-            $query->where('status', $request->input('status'));
-        }
-
-        $applications = $query->latest('submitted_at')->get();
+        $applications = $query
+            ->orderByDesc('submitted_at')
+            ->orderByDesc('id')
+            ->paginate($validated['per_page'] ?? 15);
 
         return response()->json([
             'success' => true,
-            'data' => $applications,
+            'data' => KasunApplicationSummaryResource::collection(
+                $applications->getCollection()
+            )->resolve($request),
+            'meta' => [
+                'current_page' => $applications->currentPage(),
+                'last_page' => $applications->lastPage(),
+                'per_page' => $applications->perPage(),
+                'total' => $applications->total(),
+            ],
             'counts' => [
-                'total' => $applications->count(),
-                'waiting_survey' => $applications->whereIn('status', ['SUBMITTED', 'WAITING_KASUN_VERIFICATION'])->count(),
-                'forwarded' => $applications->where('status', 'FORWARDED_TO_VILLAGE')->count(),
-                'returned' => $applications->where('status', 'RETURNED_WITH_NOTES')->count(),
+                'total' => (int) $counts->sum(),
+                'submitted' => (int) ($counts[ApplicationStatus::SUBMITTED->value] ?? 0),
+                'needs_completion' => (int) ($counts[ApplicationStatus::NEEDS_COMPLETION->value] ?? 0),
             ],
         ]);
     }
 
-    /**
-     * Persist a Kasun field-visit date for an application in the assigned hamlet.
-     */
-    public function updateSchedule(Request $request, int $id)
+    public function surveyHistory(Request $request)
     {
         $user = $request->user();
-        abort_unless($user && $user->role === 'kasun', 403, 'Jadwal survei hanya dapat diubah akun Kasun.');
+        abort_unless($user && $user->role === 'kasun', 403, 'Riwayat survei hanya dapat diakses akun Kasun.');
         abort_unless($user->hamlet_id, 403, 'Akun Kasun belum memiliki wilayah dusun yang ditetapkan.');
 
-        $application = Application::where('hamlet_id', $user->hamlet_id)->findOrFail($id);
         $validated = $request->validate([
-            'scheduled_at' => 'nullable|date',
+            'per_page' => ['sometimes', 'integer', 'min:1', 'max:100'],
         ]);
 
-        $oldScheduledAt = $application->survey_scheduled_at?->toISOString();
-        $application->survey_scheduled_at = $validated['scheduled_at'] ?? null;
-        $application->save();
+        $surveys = Verification::query()
+            ->with('application.beneficiary')
+            ->where('verifier_id', $user->id)
+            ->whereNotNull('surveyed_at')
+            ->whereHas('application', fn ($query) => $query->where('hamlet_id', $user->hamlet_id))
+            ->orderByDesc('surveyed_at')
+            ->orderByDesc('id')
+            ->paginate($validated['per_page'] ?? 15);
 
-        \App\Models\AuditLog::create([
-            'application_id' => $application->id,
+        return response()->json([
+            'success' => true,
+            'data' => $surveys->getCollection()
+                ->map(function (Verification $verification) {
+                    $application = $verification->application;
+
+                    return [
+                        'id' => $verification->id,
+                        'application_id' => $application->id,
+                        'ticket_number' => $application->ticket_number,
+                        'assistance_type' => $application->assistance_type?->value,
+                        'assistance_type_label' => $application->assistance_type?->label(),
+                        'beneficiary_name' => $application->beneficiary?->name,
+                        'status' => $application->status?->value,
+                        'status_label' => $application->status?->label(),
+                        'recommendation' => $verification->recommendation?->value,
+                        'recommendation_label' => $verification->recommendation?->label(),
+                        'notes' => $verification->notes,
+                        'surveyed_at' => $verification->surveyed_at?->toISOString(),
+                    ];
+                })
+                ->values(),
+            'meta' => [
+                'current_page' => $surveys->currentPage(),
+                'last_page' => $surveys->lastPage(),
+                'per_page' => $surveys->perPage(),
+                'total' => $surveys->total(),
+            ],
+        ]);
+    }
+
+    public function showApplication(Request $request, int $id)
+    {
+        $application = Application::query()
+            ->with([
+                'beneficiary',
+                'hamlet',
+                'documents:id,application_id,document_type,original_filename,file_size,mime_type,created_at',
+                'verifications' => fn ($query) => $query
+                    ->with('verifier:id,name')
+                    ->orderBy('surveyed_at')
+                    ->orderBy('id'),
+            ])
+            ->findOrFail($id);
+
+        abort_unless(
+            $this->applicationPolicy->accessKasun($request->user(), $application),
+            403
+        );
+
+        return response()->json([
+            'success' => true,
+            'data' => (new KasunApplicationDetailResource($application))->resolve($request),
+        ]);
+    }
+
+    public function surveyCriteria(Request $request)
+    {
+        $validated = $request->validate([
+            'type' => ['required', Rule::in(['RTLH', 'DISABILITAS'])],
+        ], [
+            'type.required' => 'Jenis bantuan wajib dipilih.',
+            'type.in' => 'Jenis bantuan tidak valid.',
+        ]);
+
+        $criteria = SurveyCriterion::active()
+            ->forType($validated['type'])
+            ->orderBy('sort_order')
+            ->orderBy('id')
+            ->get(['id', 'type', 'label', 'input_type', 'options', 'sort_order'])
+            ->map(fn (SurveyCriterion $criterion) => [
+                'id' => $criterion->id,
+                'type' => $criterion->type?->value,
+                'label' => $criterion->label,
+                'input_type' => $criterion->input_type?->value,
+                'options' => $criterion->options,
+                'sort_order' => $criterion->sort_order,
+            ]);
+
+        return response()->json([
+            'success' => true,
+            'data' => $criteria,
+        ]);
+    }
+
+    public function submitSurvey(SubmitKasunSurveyRequest $request, int $id)
+    {
+        $application = Application::query()->findOrFail($id);
+        abort_unless(
+            $this->applicationPolicy->accessKasun($request->user(), $application),
+            403
+        );
+
+        $application = $this->verificationService->submitKasunSurvey(
+            $application,
+            $request->user(),
+            $request->validated(),
+            $request->file('photos', [])
+        );
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Hasil survei berhasil disimpan.',
+            'data' => [
+                'id' => $application->id,
+                'ticket_number' => $application->ticket_number,
+                'status' => $application->status?->value,
+                'status_label' => $application->status?->label(),
+            ],
+        ]);
+    }
+
+    public function completeData(CompleteApplicationDataRequest $request, int $id)
+    {
+        $application = Application::query()->findOrFail($id);
+        abort_unless(
+            $this->applicationPolicy->accessKasun($request->user(), $application),
+            403
+        );
+
+        $application = $this->verificationService->completeApplicationData(
+            $application,
+            $request->user(),
+            $request->validated(),
+            $request->file('documents', [])
+        );
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Data pengajuan berhasil dilengkapi dan dikirim kembali ke antrean survei.',
+            'data' => [
+                'id' => $application->id,
+                'ticket_number' => $application->ticket_number,
+                'status' => $application->status?->value,
+                'status_label' => $application->status?->label(),
+            ],
+        ]);
+    }
+
+    public function export(Request $request, ExportService $exportService)
+    {
+        $user = $request->user();
+        abort_unless($user && $user->role === 'kasun', 403, 'Laporan survei hanya dapat diakses akun Kasun.');
+        abort_unless($user->hamlet_id, 403, 'Akun Kasun belum memiliki wilayah dusun yang ditetapkan.');
+
+        $filters = $request->only(['status', 'delimiter']);
+        $filters['hamlet_id'] = $user->hamlet_id;
+        $format = $request->input('format', 'csv');
+
+        $query = Application::query()->where('hamlet_id', $user->hamlet_id);
+        if (!empty($filters['status'])) {
+            $query->where('status', $filters['status']);
+        }
+        AuditLog::create([
             'user_id' => $user->id,
             'actor_name' => $user->name,
-            'action' => 'SURVEY_SCHEDULE_UPDATED',
+            'action' => 'KASUN_BENEFICIARIES_EXPORTED',
             'entity_type' => Application::class,
-            'entity_id' => $application->id,
-            'old_values' => ['survey_scheduled_at' => $oldScheduledAt],
-            'new_values' => ['survey_scheduled_at' => $application->survey_scheduled_at?->toISOString()],
+            'old_values' => null,
+            'new_values' => [
+                'filters' => array_filter([
+                    'status' => $filters['status'] ?? null,
+                    'hamlet_id' => $user->hamlet_id,
+                    'format' => $format,
+                ], fn ($value) => $value !== null),
+                'row_count' => $query->count(),
+            ],
             'ip_address' => $request->ip(),
             'user_agent' => $request->userAgent(),
         ]);
 
-        return response()->json([
-            'success' => true,
-            'message' => 'Jadwal survei berhasil disimpan di server.',
-            'data' => ['survey_scheduled_at' => $application->survey_scheduled_at],
-        ]);
-    }
-
-    /**
-     * Submit field survey evaluation.
-     */
-    public function submitSurvey(Request $request, int $id)
-    {
-        $user = $request->user();
-        abort_unless($user && $user->role === 'kasun', 403, 'Verifikasi lapangan hanya dapat dilakukan akun Kasun.');
-
-        if ($user->role === 'kasun') {
-            abort_unless($user->hamlet_id, 403, 'Akun Kasun belum memiliki wilayah dusun yang ditetapkan.');
-            $application = Application::where('hamlet_id', $user->hamlet_id)->findOrFail($id);
-        } else {
-            $application = Application::findOrFail($id);
-        }
-
-        $validated = $request->validate([
-            'latitude' => 'nullable|numeric',
-            'longitude' => 'nullable|numeric',
-            'parameters' => 'required|array',
-            'recommendation' => 'required|in:LAYAK,DIKEMBALIKAN,TIDAK_LAYAK',
-            'notes' => 'required|string',
-            'signature_svg' => 'nullable|string',
-        ]);
-
-        $verification = $this->verificationService->submitKasunSurvey($application, $user, $validated);
-
-        // Send WhatsApp notification to citizen
-        $statusNote = ($validated['recommendation'] === 'LAYAK')
-            ? "Hasil survei lapangan menyatakan LAYAK dan telah diteruskan ke Pemerintah Desa."
-            : "Pengajuan dikembalikan oleh Kasun: {$validated['notes']}";
-
-        $this->whatsappService->notifyStatusChange($application->fresh(), $application->fresh()->status, $statusNote);
-
-        return response()->json([
-            'success' => true,
-            'message' => 'Hasil verifikasi survei lapangan berhasil disimpan dan disinkronkan.',
-            'data' => [
-                'verification_id' => $verification->id,
-                'score' => $verification->calculated_score,
-                'status' => $application->fresh()->status,
-            ],
-        ]);
-    }
-
-    /**
-     * Get real-time AI Decision Support Recommendation from FastAPI microservice.
-     */
-    public function getAiRecommendation(Request $request)
-    {
-        $payload = [
-            'tanggungan_keluarga' => (int) $request->input('tanggungan_keluarga', 3),
-            'usia_kepala_keluarga' => (int) $request->input('usia_kepala_keluarga', 54),
-            'ada_disabilitas_lansia' => (int) $request->input('ada_disabilitas_lansia', 0),
-            'desil_dtks' => (int) $request->input('desil_dtks', 1),
-            'daya_listrik_va' => (int) $request->input('daya_listrik_va', 450),
-            'pendapatan_bulanan' => (float) $request->input('pendapatan_bulanan', 650000.0),
-            'kondisi_dinding' => (string) $request->input('kondisi_dinding', 'gedek'),
-            'kondisi_lantai' => (string) $request->input('kondisi_lantai', 'tanah'),
-            'kondisi_atap' => (string) $request->input('kondisi_atap', 'rapuh_bocor'),
-            'sanitasi_mck' => (string) $request->input('sanitasi_mck', 'tidak_ada'),
-            'status_tanah' => (string) $request->input('status_tanah', 'milik_sendiri'),
-        ];
-
-        $recommendation = $this->verificationService->getMlRecommendation($payload);
-
-        return response()->json([
-            'success' => true,
-            'data' => $recommendation,
-        ]);
-    }
-
-    /**
-     * Export Kasun survey queue & assessment data to Excel (.xls) or CSV.
-     */
-    public function export(Request $request, \App\Services\ExportService $exportService)
-    {
-        $user = $request->user();
-        abort_unless($user && $user->role === 'kasun', 403, 'Laporan survei hanya dapat diakses akun Kasun.');
-        $filters = $request->only(['hamlet_id', 'status', 'delimiter']);
-        if ($user->role === 'kasun') {
-            abort_unless($user->hamlet_id, 403, 'Akun Kasun belum memiliki wilayah dusun yang ditetapkan.');
-            $filters['hamlet_id'] = $user->hamlet_id;
-        }
-        $format = $request->input('format', 'csv');
         return $exportService->exportKasunQueue($filters, $user, $format);
     }
 }

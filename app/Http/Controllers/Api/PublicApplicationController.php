@@ -2,279 +2,314 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Http\Requests\Api\SubmitPublicApplicationRequest;
+use App\Http\Resources\PublicApplicationResource;
+use App\Http\Resources\WargaNotificationResource;
+use App\Http\Resources\AuthenticatedUserResource;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\Request;
-use App\Services\ApplicationService;
-use App\Services\WhatsAppNotificationService;
+use App\Services\HamletLocationService;
+use App\Services\OtpService;
+use App\Services\PublicApplicationService;
 use App\Models\Application;
-use App\Models\Hamlet;
+use App\Models\DocumentRequirement;
 use App\Models\Notification;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
 
 class PublicApplicationController extends Controller
 {
-    protected ApplicationService $applicationService;
-    protected WhatsAppNotificationService $whatsappService;
-
-    public function __construct(ApplicationService $applicationService, WhatsAppNotificationService $whatsappService)
-    {
-        $this->applicationService = $applicationService;
-        $this->whatsappService = $whatsappService;
-    }
-
     /**
      * Request OTP via WhatsApp before submission.
      */
-    public function requestOtp(Request $request)
+    public function requestOtp(Request $request, OtpService $otpService)
     {
-        $request->validate([
-            'phone' => 'required|string|min:9',
-            'name' => 'nullable|string',
+        $validated = $request->validate([
+            'phone' => 'required|string|min:9|max:30',
+            'name' => 'nullable|string|max:150',
         ]);
 
-        $otp = (string) rand(100000, 999999);
-        $phone = $request->input('phone');
-        $name = $request->input('name');
+        $phone = trim($validated['phone']);
+        $result = $otpService->issue($phone, $validated['name'] ?? null);
+        $notification = $result['notification'];
+        if ($notification->status === 'FAILED') {
+            return response()->json([
+                'success' => false,
+                'message' => 'Gateway WhatsApp gagal menerima kode. Periksa konfigurasi dan nomor tujuan, lalu coba lagi.',
+            ], 502);
+        }
 
-        $this->whatsappService->sendOtp($phone, $otp, $name);
-
+        $isSimulation = (bool) config('services.whatsapp.simulation')
+            && !app()->environment('production')
+            && $notification->status === 'QUEUED';
         $response = [
             'success' => true,
-            'message' => "Kode OTP telah dikirimkan ke nomor WhatsApp {$phone}.",
+            'simulated' => $isSimulation,
+            'message' => $isSimulation
+                ? 'Mode simulasi aktif; tidak ada pesan yang dikirim ke WhatsApp.'
+                : 'Permintaan pengiriman OTP telah diterima gateway WhatsApp.',
         ];
-        if (app()->environment(['local', 'testing'])) {
-            $response['simulation_otp'] = $otp;
+        if ($isSimulation) {
+            $response['simulation_otp'] = $result['code'];
         }
 
         return response()->json($response);
     }
 
-    /**
-     * Verify OTP and submit assistance application.
-     */
-    public function submit(Request $request)
+    public function formConfig(Request $request)
     {
         $validated = $request->validate([
-            'beneficiary_name' => 'required|string|max:150',
-            'nik' => 'nullable|string|max:20',
-            'kk_number' => 'nullable|string|max:20',
-            'beneficiary_phone' => 'nullable|string|max:30',
-            'hamlet_id' => 'required|exists:hamlets,id',
-            'rt' => 'nullable|string|max:5',
-            'rw' => 'nullable|string|max:5',
-            'address' => 'required|string',
-            'is_unregistered' => 'nullable|boolean',
-            'assistance_type' => 'required|in:DISABILITAS,RTLH',
-            'reporter_name' => 'nullable|string',
-            'reporter_phone' => 'required|string',
-            'reporter_relationship' => 'nullable|string',
-            'description' => 'nullable|string',
-            'needs_description' => 'nullable|string',
-            'otp' => 'required|string',
-            'document_ids' => 'nullable|array',
-            'document_ids.*' => 'integer|exists:documents,id',
+            'type' => ['required', Rule::in(['RTLH', 'DISABILITAS'])],
+        ], [
+            'type.required' => 'Jenis bantuan wajib dipilih.',
+            'type.in' => 'Jenis bantuan tidak valid.',
         ]);
 
-        // Verify OTP from notifications table (last 10 mins)
-        $validOtp = Notification::where('recipient_phone', $validated['reporter_phone'])
-            ->where('event_type', 'OTP_VERIFICATION')
-            ->where('otp_code', $validated['otp'])
-            ->where('created_at', '>=', now()->subMinutes(15))
-            ->exists();
+        $requirements = DocumentRequirement::active()
+            ->forType($validated['type'])
+            ->orderBy('id')
+            ->get()
+            ->map(fn (DocumentRequirement $requirement) => [
+                'document_type' => $requirement->doc_type,
+                'label' => $requirement->label,
+                'is_required' => $requirement->is_required,
+                'alternative_group' => $requirement->alternative_group,
+                'max_files' => $requirement->max_files,
+            ])
+            ->values();
 
-        $demoOtpAllowed = app()->environment(['local', 'testing']) && $validated['otp'] === '123456';
-        if (!$validOtp && !$demoOtpAllowed) {
+        return response()->json(['success' => true, 'data' => $requirements]);
+    }
+
+    public function requestWargaPhoneOtp(Request $request, OtpService $otpService)
+    {
+        $user = $request->user();
+        $result = $otpService->issue($user->phone, $user->name);
+        $notification = $result['notification'];
+
+        if ($notification->status === 'FAILED') {
             return response()->json([
                 'success' => false,
-                'message' => 'Kode OTP tidak valid atau telah kedaluwarsa.',
+                'message' => 'Gateway WhatsApp gagal menerima kode. Periksa konfigurasi dan nomor tujuan, lalu coba lagi.',
+            ], 502);
+        }
+
+        $isSimulation = (bool) config('services.whatsapp.simulation')
+            && !app()->environment('production')
+            && $notification->status === 'QUEUED';
+        $response = [
+            'success' => true,
+            'simulated' => $isSimulation,
+            'message' => $isSimulation
+                ? 'Mode simulasi aktif; tidak ada pesan yang dikirim ke WhatsApp.'
+                : 'Permintaan pengiriman OTP telah diterima gateway WhatsApp.',
+        ];
+        if ($isSimulation) {
+            $response['simulation_otp'] = $result['code'];
+        }
+
+        return response()->json($response);
+    }
+
+    public function verifyWargaPhone(Request $request, OtpService $otpService)
+    {
+        $validated = $request->validate([
+            'otp_code' => ['required', 'digits:6'],
+        ], [
+            'otp_code.required' => 'Kode OTP wajib diisi.',
+            'otp_code.digits' => 'Kode OTP harus terdiri dari 6 angka.',
+        ]);
+        $user = $request->user();
+        $notificationId = $otpService->reserve($user->phone, $validated['otp_code']);
+        $testingBypass = $notificationId === null
+            && $otpService->isTestingBypass($validated['otp_code']);
+
+        if ($notificationId === null && !$testingBypass) {
+            return response()->json([
+                'success' => false,
+                'message' => 'Kode OTP tidak valid atau sudah kedaluwarsa.',
             ], 422);
         }
 
-        $application = $this->applicationService->createApplication($validated);
+        DB::transaction(function () use ($user, $notificationId, $validated, $otpService): void {
+            if ($notificationId !== null) {
+                $otpService->consume($notificationId, $user->phone, $validated['otp_code']);
+            }
 
-        // Link any pre-uploaded documents to this new application
-        if (!empty($validated['document_ids'])) {
-            \App\Models\Document::whereIn('id', $validated['document_ids'])
-                ->whereNull('application_id')
-                ->update(['application_id' => $application->id]);
-        }
-
-        // Send confirmation WhatsApp message
-        $this->whatsappService->notifyStatusChange($application, 'SUBMITTED', 'Pengajuan berhasil diterima dan masuk ke antrean verifikasi Kasun.');
+            $user->phone_verified_at = now();
+            $user->save();
+        });
 
         return response()->json([
             'success' => true,
-            'message' => 'Pengajuan bantuan sosial berhasil dibuat.',
+            'data' => ['phone_verified' => true],
+        ]);
+    }
+
+    public function submit(
+        SubmitPublicApplicationRequest $request,
+        PublicApplicationService $applications
+    ) {
+        $application = $applications->submit(
+            $request->validated(),
+            $request->file('documents', [])
+        );
+
+        return response()->json([
+            'success' => true,
             'data' => [
-                'id' => $application->id,
                 'ticket_number' => $application->ticket_number,
-                'status' => $application->status,
-                'submitted_at' => $application->submitted_at->toISOString(),
+                'status' => $application->status?->value,
+                'status_label' => $application->status?->label(),
             ],
         ], 201);
     }
 
-    /**
-     * Track application by ticket number.
-     */
     public function track(Request $request, string $ticket)
     {
         $ticket = trim($ticket);
-        if (!str_starts_with($ticket, '#')) {
+        if (!str_starts_with($ticket, 'SPJ-') && !str_starts_with($ticket, '#')) {
             $ticket = '#' . $ticket;
         }
 
-        $application = Application::with([
-            'beneficiary',
-            'hamlet',
-            'latestVerification.verifier',
-            'funding',
-            'procurement',
-            'handover',
-            'documents' => fn($q) => $q->where('visibility', 'PUBLIC_MASKED'),
-            'auditLogs' => fn($q) => $q->latest()
-        ])->where('ticket_number', $ticket)->first();
+        $application = $this->publicApplicationQuery()
+            ->where('ticket_number', $ticket)
+            ->first();
 
         if (!$application) {
             return response()->json([
                 'success' => false,
-                'message' => "Pengajuan dengan nomor tiket {$ticket} tidak ditemukan dalam sistem.",
+                'message' => 'Pengajuan tidak ditemukan.',
             ], 404);
         }
 
         return response()->json([
             'success' => true,
-            'data' => $application,
+            'data' => (new PublicApplicationResource($application))->resolve($request),
+        ]);
+    }
+
+    private function publicApplicationQuery()
+    {
+        return Application::query()->with([
+            'auditLogs' => fn ($query) => $query
+                ->select(['id', 'application_id', 'action', 'new_values', 'created_at'])
+                ->whereIn('action', ['SUBMITTED', 'STATUS_CHANGED'])
+                ->orderBy('created_at'),
+            'forwardings' => fn ($query) => $query
+                ->select(['id', 'application_id', 'forwarded_to_name', 'sent_at'])
+                ->orderByDesc('sent_at')
+                ->orderByDesc('id'),
         ]);
     }
 
     /**
      * Get list of official hamlets (Dusun).
      */
-    public function hamlets()
+    public function hamlets(HamletLocationService $locations)
     {
         return response()->json([
             'success' => true,
-            'data' => Hamlet::where('status', 'active')->get(),
+            'data' => $locations->options(),
         ]);
     }
 
     /**
-     * Download registration receipt as server-side generated PDF.
-     */
-    public function downloadReceiptPdf(string $ticket, \App\Services\PdfService $pdfService)
-    {
-        $normalizedTicket = ltrim($ticket, '#');
-        $application = Application::with(['beneficiary', 'hamlet'])
-            ->where('ticket_number', $normalizedTicket)
-            ->orWhere('ticket_number', "#{$normalizedTicket}")
-            ->first();
-
-        if (!$application) {
-            return response()->json([
-                'success' => false,
-                'message' => "Pengajuan dengan nomor tiket {$ticket} tidak ditemukan.",
-            ], 404);
-        }
-
-        return $pdfService->generateReceiptPdf($application);
-    }
-    /**
-     * Get all applications belonging to the authenticated warga.
+     * Get applications owned by a phone-verified warga account.
      */
     public function myApplications(Request $request)
     {
         $user = $request->user();
-        $applications = Application::with([
-            'beneficiary',
-            'hamlet',
-            'latestVerification.verifier',
-            'funding',
-            'procurement',
-            'handover',
-            'auditLogs' => fn ($q) => $q->latest(),
-            'documents' => fn($q) => $q->where('visibility', 'PUBLIC_MASKED'),
-        ])
-            ->where(function ($q) use ($user) {
-                $q->where('reporter_phone', $user->phone);
-                if ($user->nik) {
-                    $q->orWhereHas('beneficiary', fn($bq) => $bq->where('nik', $user->nik));
-                }
-            })
-            ->orderBy('created_at', 'desc')
-            ->get();
+        if (!$user || $user->role !== 'public' || $user->phone_verified_at === null) {
+            return response()->json(['success' => true, 'data' => []]);
+        }
+
+        $applications = $this->publicApplicationQuery()
+            ->where('reporter_phone', $user->phone)
+            ->orderByDesc('created_at')
+            ->get()
+            ->map(fn (Application $application) => (new PublicApplicationResource($application))->resolve($request))
+            ->values();
 
         return response()->json(['success' => true, 'data' => $applications]);
     }
 
     /**
-     * Get notifications for the authenticated warga.
+     * Get safe notification metadata for a phone-verified warga account.
      */
     public function myNotifications(Request $request)
     {
         $user = $request->user();
-        $notifications = Notification::where('recipient_phone', $user->phone)
-            ->orderBy('created_at', 'desc')
+        if (!$user || $user->role !== 'public' || $user->phone_verified_at === null) {
+            return response()->json(['success' => true, 'data' => []]);
+        }
+
+        $notifications = Notification::query()
+            ->where('recipient_phone', $user->phone)
+            ->latest('created_at')
             ->limit(50)
-            ->get();
+            ->get()
+            ->map(fn (Notification $notification) =>
+                (new WargaNotificationResource($notification))->resolve($request)
+            )
+            ->values();
 
         return response()->json(['success' => true, 'data' => $notifications]);
     }
 
     /**
-     * Submit a pengaduan (complaint / inquiry) from a warga.
-     */
-    public function submitPengaduan(Request $request)
-    {
-        $validated = $request->validate([
-            'type'          => 'required|in:PERTANYAAN,KOREKSI_DATA,KELUHAN',
-            'ticket_number' => 'nullable|string|max:30',
-            'message'       => 'required|string|min:10|max:2000',
-        ]);
-
-        $user = $request->user();
-        $pengaduanNumber = 'PDU-' . strtoupper(substr($validated['type'], 0, 3)) . '-' . date('Ymd') . '-' . rand(1000, 9999);
-
-        \App\Models\AuditLog::create([
-            'user_id'     => $user->id,
-            'actor_name'  => $user->name,
-            'action'      => 'PENGADUAN_SUBMITTED',
-            'entity_type' => 'Pengaduan',
-            'entity_id'   => null,
-            'new_values'  => array_merge($validated, ['pengaduan_number' => $pengaduanNumber]),
-            'ip_address'  => $request->ip(),
-            'user_agent'  => $request->userAgent(),
-        ]);
-
-        return response()->json([
-            'success' => true,
-            'message' => 'Pengaduan berhasil dikirim. Tim desa akan menindaklanjuti dalam 2x24 jam.',
-            'data'    => ['pengaduan_number' => $pengaduanNumber],
-        ], 201);
-    }
-
-    /**
      * Update profile for the authenticated warga.
      */
-    public function updateProfile(Request $request)
+    public function updateProfile(Request $request, HamletLocationService $locations)
     {
         $user = $request->user();
+        $locationChanged = $request->exists('hamlet_id')
+            || $request->exists('rt')
+            || $request->exists('rw');
+        $hamletId = filter_var(
+            $request->input('hamlet_id', $user->hamlet_id),
+            FILTER_VALIDATE_INT
+        ) ?: null;
+        $hamletOptions = $locations->options()->first(
+            fn (array $option) => (int) $option['id'] === $hamletId
+        );
+
         $validated = $request->validate([
             'name'      => 'sometimes|required|string|max:150',
             'email'     => "sometimes|nullable|email|max:150|unique:users,email,{$user->id}",
             'phone'     => "sometimes|required|string|max:30|unique:users,phone,{$user->id}",
             'nik'       => "sometimes|nullable|string|max:20|unique:users,nik,{$user->id}",
             'kk_number' => 'sometimes|nullable|string|max:20',
-            'rt'        => 'sometimes|nullable|string|max:5',
-            'rw'        => 'sometimes|nullable|string|max:5',
+            'hamlet_id' => [
+                $locationChanged ? 'required' : 'sometimes',
+                'integer',
+                Rule::exists('hamlets', 'id')->where('status', 'active'),
+            ],
+            'rt' => [
+                $locationChanged ? 'required' : 'sometimes',
+                'string',
+                'max:5',
+                Rule::in($hamletOptions['rt_values'] ?? []),
+            ],
+            'rw' => [
+                $locationChanged ? 'required' : 'sometimes',
+                'string',
+                'max:5',
+                Rule::in($hamletOptions['rw_values'] ?? []),
+            ],
             'address'   => 'sometimes|nullable|string|max:255',
         ]);
 
+        if (array_key_exists('phone', $validated) && $validated['phone'] !== $user->phone) {
+            $validated['phone_verified_at'] = null;
+        }
         $user->update($validated);
 
         return response()->json([
             'success' => true,
             'message' => 'Profil berhasil diperbarui di server.',
-            'data' => $user->load('hamlet'),
+            'data' => (new AuthenticatedUserResource($user->load('hamlet:id,name,code')))
+                ->resolve($request),
         ]);
     }
 }

@@ -78,7 +78,7 @@
   }
 }
 
-/* Tabular numbers for IDs, budgets, dates */
+/* Tabular numbers improve alignment for identifiers and dates. */
 .font-tabular {
   font-variant-numeric: tabular-nums;
 }

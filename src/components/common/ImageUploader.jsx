@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { Camera, X, Shield } from 'lucide-react';
+import { Camera, X } from 'lucide-react';
 
 const ACCEPTED_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const MAX_FILE_SIZE_MB = 10;
@@ -54,14 +54,6 @@ export default function ImageUploader({
           </p>
         </div>
 
-        {/* Face blurring always runs server-side (ml_service/face_blur.py) before a photo is shown publicly */}
-        <span
-          className="inline-flex shrink-0 items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-bold border bg-emerald-50 text-emerald-900 border-emerald-300 dark:bg-emerald-950/50 dark:text-emerald-200 dark:border-emerald-800"
-          title="Sesuai PRD Pasal 18: wajah pada foto otomatis disensor sebelum ditampilkan ke publik"
-        >
-          <Shield size={12} className="text-emerald-700 dark:text-emerald-400" />
-          <span>Wajah disensor otomatis</span>
-        </span>
       </div>
       {uploadError && <p role="alert" className="text-[11px] font-semibold text-rose-700 dark:text-rose-300">{uploadError}</p>}
 
@@ -103,11 +95,6 @@ export default function ImageUploader({
                 alt={`Lampiran ${idx + 1}`}
                 className="w-full h-full object-cover"
               />
-
-              <div className="absolute top-1 left-1 bg-neutral-950/80 text-emerald-300 text-[9px] font-semibold px-1 rounded flex items-center gap-0.5">
-                <Shield size={9} />
-                Disensor saat dikirim
-              </div>
 
               <button
                 type="button"

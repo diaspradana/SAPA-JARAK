@@ -99,60 +99,42 @@ class SettingSeeder extends Seeder
                 'description' => 'Nama Sekretaris Desa Jarak aktif',
             ],
             [
-                'key' => 'village.active_budget_year',
-                'value' => '2026',
-                'group' => 'village',
-                'type' => 'integer',
-                'description' => 'Tahun anggaran APBDes yang sedang berjalan',
-            ],
-            [
                 'key' => 'village.coordinates',
                 'value' => json_encode(['lat' => -7.904512, 'lng' => 112.189421]),
                 'group' => 'village',
                 'type' => 'json',
                 'description' => 'Koordinat lintang dan bujur kantor desa Jarak',
             ],
-
-            // 2. Parameter Pembobotan Scoring (Dynamic Scoring Weights)
             [
-                'key' => 'scoring.rtlh_weights',
-                'value' => json_encode([
-                    'dinding' => 25,
-                    'lantai' => 25,
-                    'atap' => 25,
-                    'mck' => 25,
-                ]),
-                'group' => 'scoring',
-                'type' => 'json',
-                'description' => 'Bobot persentase parameter kriteria RTLH (total 100%)',
+                'key' => 'letter.number_format',
+                'value' => '[Format nomor surat]',
+                'group' => 'letter',
+                'type' => 'string',
+                'description' => 'Format nomor surat pengantar ke dinas',
             ],
             [
-                'key' => 'scoring.disability_weights',
-                'value' => json_encode([
-                    'tingkat_disabilitas' => 40,
-                    'kondisi_ekonomi' => 30,
-                    'rekomendasi_nakes' => 30,
-                ]),
-                'group' => 'scoring',
-                'type' => 'json',
-                'description' => 'Bobot persentase parameter kriteria Disabilitas (total 100%)',
+                'key' => 'letter.signatory_name',
+                'value' => '[Nama Kepala Desa]',
+                'group' => 'letter',
+                'type' => 'string',
+                'description' => 'Nama penandatangan surat pengantar',
             ],
             [
-                'key' => 'scoring.minimum_passing_score',
-                'value' => '50',
-                'group' => 'scoring',
-                'type' => 'integer',
-                'description' => 'Skor minimal kelayakan (passing grade) penerima bantuan',
+                'key' => 'letter.signatory_title',
+                'value' => 'Kepala Desa',
+                'group' => 'letter',
+                'type' => 'string',
+                'description' => 'Jabatan penandatangan surat pengantar; default Kepala Desa',
             ],
             [
-                'key' => 'scoring.high_urgency_threshold',
-                'value' => '75',
-                'group' => 'scoring',
-                'type' => 'integer',
-                'description' => 'Batas skor minimum untuk prioritas urgensi TINGGI',
+                'key' => 'letter.header_name',
+                'value' => '[Nama kop Pemerintah Desa]',
+                'group' => 'letter',
+                'type' => 'string',
+                'description' => 'Nama instansi pada kop surat pengantar',
             ],
 
-            // 3. Pengaturan Notifikasi & Gateway
+            // 2. Pengaturan Notifikasi & Gateway
             [
                 'key' => 'notification.whatsapp_enabled',
                 'value' => '1',
@@ -182,28 +164,6 @@ class SettingSeeder extends Seeder
                 'description' => 'Kirim notifikasi otomatis ke pelapor/warga saat status tiket berubah',
             ],
 
-            // 4. Pengaturan Transparansi Publik & Privasi Data
-            [
-                'key' => 'transparency.privacy_masking_enabled',
-                'value' => '1',
-                'group' => 'transparency',
-                'type' => 'boolean',
-                'description' => 'Enforce penyensoran NIK dan nama warga pada portal transparansi publik (UU PDP No. 27/2022)',
-            ],
-            [
-                'key' => 'transparency.open_ledger_enabled',
-                'value' => '1',
-                'group' => 'transparency',
-                'type' => 'boolean',
-                'description' => 'Izinkan publik melihat buku kas realisasi bansos APBDes',
-            ],
-            [
-                'key' => 'transparency.data_retention_years',
-                'value' => '5',
-                'group' => 'transparency',
-                'type' => 'integer',
-                'description' => 'Lama penyimpanan data riwayat bantuan sebelum diarsipkan (tahun)',
-            ],
         ];
 
         foreach ($settings as $setting) {

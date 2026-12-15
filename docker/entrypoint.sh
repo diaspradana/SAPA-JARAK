@@ -7,6 +7,18 @@ echo "=========================================="
 echo " Starting SAPA-JARAK Application Container"
 echo "=========================================="
 
+# Keep application documents off the public web root before any startup work.
+if [ -L public/storage ]; then
+    rm public/storage
+    printf '%s\n' 'Symlink public/storage dihapus.'
+elif [ -d public/storage ]; then
+    printf '%s\n' 'public/storage berisi direktori biasa. Periksa isinya dan pindahkan atau hapus secara manual setelah backup, lalu jalankan ulang.' >&2
+    exit 1
+elif [ -e public/storage ]; then
+    printf '%s\n' 'public/storage ada tetapi bukan symlink. Periksa secara manual setelah backup, lalu jalankan ulang.' >&2
+    exit 1
+fi
+
 # 1. Ensure .env exists
 if [ ! -f .env ]; then
     if [ -f .env.docker ]; then
@@ -28,6 +40,7 @@ mkdir -p \
     storage/framework/cache/data \
     storage/logs \
     storage/app/public \
+    storage/app/private \
     bootstrap/cache \
     database
 
@@ -50,7 +63,7 @@ if [ "$DB_CONN" = "mysql" ]; then
     DB_P="${DB_PORT:-3306}"
     DB_N="${DB_DATABASE:-sapa_jarak}"
     DB_U="${DB_USERNAME:-sapa_user}"
-    DB_PW="${DB_PASSWORD:-sapa_secret}"
+    DB_PW="${DB_PASSWORD:?DB_PASSWORD must be set before starting the application}"
 
     echo "Waiting for MySQL database connection at ${DB_H}:${DB_P}/${DB_N}..."
     MAX_RETRIES=40
@@ -109,8 +122,8 @@ if [ "${AUTORUN_MIGRATIONS:-true}" = "true" ]; then
     }
 fi
 
-# 7. Database Seeding (runs automatically if hamlets table is empty)
-if [ "${AUTORUN_SEED:-true}" = "true" ]; then
+# 7. Database Seeding (opt-in; keep disabled for production)
+if [ "${AUTORUN_SEED:-false}" = "true" ]; then
     NEEDS_SEED=$(php -r "
         require 'vendor/autoload.php';
         \$app = require_once 'bootstrap/app.php';
@@ -134,12 +147,6 @@ if [ "${AUTORUN_SEED:-true}" = "true" ]; then
     else
         echo "Database already contains seed data. Skipping seeder."
     fi
-fi
-
-# 8. Storage symlink
-if [ ! -L public/storage ]; then
-    echo "Creating storage symlink..."
-    php artisan storage:link --force || true
 fi
 
 # 9. Cache Optimization
