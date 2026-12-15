@@ -50,6 +50,7 @@ database/sqlite/
 !/storage/app/public/
 /storage/app/public/*
 !/storage/app/public/.gitignore
+/storage/app/private/
 /public/storage
 
 # ------------------------------------------------------------------------------
@@ -63,6 +64,7 @@ database/sqlite/
 !/storage/framework/sessions/.gitignore
 /storage/framework/views/*
 !/storage/framework/views/.gitignore
+/storage/framework/testing/
 /storage/logs/*
 !/storage/logs/.gitignore
 *.log
@@ -74,6 +76,7 @@ database/sqlite/
 /node_modules/
 /public/build/
 /public/hot/
+/build/
 dist/
 coverage/
 .next/
@@ -100,7 +103,7 @@ coverage/
 *.tsbuildinfo
 
 # ------------------------------------------------------------------------------
-# 8. Python & Machine Learning Services
+# 8. Python tooling
 # ------------------------------------------------------------------------------
 __pycache__/
 *.py[cod]
@@ -126,7 +129,3 @@ Thumbs.db
 desktop.ini
 sapa.bat
 *.local.bat
-
-# Catatan Dokumen Internal
-/docs/09-machine-learning-implementation-roadmap.md
-/docs/11-team-backend-rz-scoring-and-testing.md

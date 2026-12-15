@@ -1,192 +1,57 @@
-# 04. Analisis Kesenjangan & Fitur Belum Terimplementasi (Gap Analysis & Unimplemented Features)
+# 04. Gap Implementasi dan Review Kriteria Penerimaan
 
-Dokumen ini menyajikan analisis kritis dan komparatif antara spesifikasi kebutuhan pada [PRD SAPA-JARAK](../PRD_SAPA-JARAK_Laravel.md) dan [Spesifikasi Desain](../design.md) terhadap kondisi aktual basis kode (*actual codebase*). 
+Status di bawah didasarkan pada route/request/resource dan tes yang ada. Hasil tes sebelumnya pada Langkah 16: 178 passed, 1 skipped, 1.773 assertions; jalankan kembali sebelum rilis final.
 
-Analisis ini menguraikan fitur yang **belum diimplementasikan**, fitur yang **masih bersifat simulasi/mock**, serta utang teknis (*technical debt*) yang harus diselesaikan sebelum sistem dapat digunakan secara operasional di Pemerintah Desa Jarak.
+## Kriteria penerimaan PRD bagian 10
 
----
+| # | Kriteria | Status | Bukti | Catatan |
+|---|---|---|---|---|
+| 1 | RTLH dan Disabilitas dapat diajukan; surat disabilitas dapat diganti foto kondisi | Terpenuhi | `ApplicationEndToEndWorkflowTest::test_rtlh_public_submission_runs_through_survey_verification_forwarding_dinas_status_and_tracking`, `test_disability_photo_condition_alternative_runs_through_the_full_workflow`; `PublicApplicationApiTest::test_disability_submission_accepts_either_alternative_proof` | |
+| 2 | Pengajuan atas nama orang lain dapat tanpa KTP/KK | Terpenuhi | `PublicApplicationApiTest::test_on_behalf_submission_can_omit_ktp_and_kk_and_marks_beneficiary_unregistered_without_nik` | |
+| 3 | Kasun hanya dapat melihat/mensurvei dusunnya; tidak memakai hasil skor | Terpenuhi | `KasunSurveyApiTest::test_queue_is_scoped_filtered_paginated_and_masks_nik`, `ApplicationEndToEndWorkflowTest::test_kasun_cannot_access_another_hamlets_detail_document_survey_or_completion` | Kolom legacy terkait masih ada di database, tetapi tidak diekspos sebagai hasil survei |
+| 4 | Desa dapat setuju, mengembalikan, menolak; catatan wajib untuk kembali/tolak | Terpenuhi | `DesaWorkflowApiTest::test_verify_decisions_apply_allowed_transitions_and_append_status_note` | |
+| 5 | Email penerusan, PDF final identik, serta opsi manual | Terpenuhi | `ApplicationForwardingApiTest::test_forward_sends_private_pdf_and_email_body_contains_only_allowed_summary`, `test_forward_without_email_uses_manual_channel_and_explains_download`, `test_forwarded_package_download_returns_exact_stored_pdf_and_audits_final_download` | SMTP diproses asinkron; kegagalan email tidak membatalkan penerusan |
+| 6 | Data master dapat diubah tanpa perubahan kode aplikasi | Terpenuhi | `DesaWorkflowApiTest::test_forward_target_crud_and_used_target_deactivation`, `test_survey_criteria_validate_select_and_preserve_used_labels`, `test_document_requirement_bulk_validates_final_alternative_groups_atomically` | Record terpakai dinonaktifkan, bukan dihapus |
+| 7 | Endpoint publik tidak mengekspos data pribadi atau data internal | Terpenuhi dengan catatan | `PublicApplicationApiTest::test_track_response_is_exactly_whitelisted_and_hides_personal_data`, `ApplicationForwardingApiTest::test_dinas_status_updates_only_forwarding_and_public_track_does_not_expose_details` | `POST /api/warga/pengaduan` tetap terdaftar sebagai route terautentikasi di luar PRD |
+| 8 | Dokumen memerlukan otorisasi | Terpenuhi dengan catatan | `DocumentDownloadTest::test_download_requires_login`, `test_kasun_cannot_download_from_another_hamlet`; `ApplicationEndToEndWorkflowTest::test_public_endpoints_and_public_storage_never_expose_private_application_data` | `docker/entrypoint.sh` masih membuat `public/storage` melalui `storage:link`; pastikan tidak ada dokumen pribadi di disk `public` |
+| 9 | Status diaudit dan notifikasi WhatsApp dicatat | Terpenuhi secara best-effort | Tes workflow end-to-end, `PublicApplicationApiTest::test_whatsapp_failure_does_not_fail_application_submission`, dan implementasi `WhatsAppNotificationService` | Gateway dapat gagal; catatan kegagalan disimpan, sehingga tidak berarti pesan pasti diterima/dibaca |
 
-## 1. Matriks Kepatuhan Kebutuhan Fungsional (PRD vs Implementasi)
+## Perbedaan/gap yang tidak diperbaiki dalam langkah dokumentasi
 
-| ID | Deskripsi Kebutuhan PRD | Prioritas | Status UI Frontend | Status Backend API | Kesiapan Produksi | Keterangan & Kesenjangan |
-|:---|:---|:---:|:---:|:---:|:---:|:---|
-| **FR-001** | Pengajuan bantuan oleh publik | **Must** | ✅ Selesai | ✅ Selesai | 🟡 Perlu Integrasi | Frontend masih menyimpan ke `localStorage`, belum `POST` ke API Laravel. |
-| **FR-002** | Pengajuan untuk orang lain / warga terlantar | **Must** | ✅ Selesai | ✅ Selesai | 🟢 Siap | Bypass NIK/KK berfungsi baik di frontend maupun model backend. |
-| **FR-003** | Verifikasi OTP WhatsApp | **Must** | 🟡 Simulasi | 🟡 Simulasi | 🟡 Perlu Gateway | Menggunakan kode generator lokal & simulasi UI modal (gateway belum live). |
-| **FR-004** | Generator nomor tiket unik | **Must** | ✅ Selesai | ✅ Selesai | 🟢 Siap | Format `#JRK-{DUSUN}-{TAHUN}-{SEQ}` identik di JS dan PHP. |
-| **FR-005** | Pelacakan status via tiket | **Must** | ✅ Selesai | ✅ Selesai | 🟡 Perlu Integrasi | Tampilan stepper lengkap, query masih membaca state peramban. |
-| **FR-006** | Antrean Kasun berdasarkan dusun | **Must** | ✅ Selesai | ✅ Selesai | 🟡 Perlu Integrasi | Filter dusun aktif di UI dan controller `KasunController@queue`. |
-| **FR-007** | Kasun melakukan survei lapangan | **Must** | ✅ Selesai | ✅ Selesai | 🟡 Perlu Integrasi | Formulir survei lengkap, data disimpan di client state. |
-| **FR-008** | Geotagging koordinat GPS | **Must** | ✅ Selesai | ✅ Selesai | 🟢 Siap | Menggunakan HTML5 Geolocation API dengan fallback sentroid dusun. |
-| **FR-009** | Automatic Eligibility Scoring | **Must** | ✅ Selesai | ✅ Selesai | 🟢 Siap | Rumus RTLH (4x25%) & Disabilitas (40-30-30%) identik di JS dan PHP. |
-| **FR-010** | Validasi & Musdes Pemdes | **Must** | ✅ Selesai | ✅ Selesai | 🟡 Perlu Integrasi | Antarmuka validasi lengkap, data belum tersinkronisasi ke server. |
-| **FR-011** | Cek duplikasi bantuan | **Must** | 🟡 Sederhana | 🟡 Sederhana | 🟡 Perlu Penguatan | Hanya mencocokkan string KK/NIK pada data aktif tahun berjalan. |
-| **FR-012** | Alokasi sumber dana (APBDes/BKK/dll) | **Must** | ✅ Selesai | ✅ Selesai | 🟡 Perlu Integrasi | 4 sumber dana telah dimodelkan di JS dan database SQL. |
-| **FR-013** | Pengelolaan pengadaan & RAB | **Should** | ✅ Selesai | ✅ Selesai | 🟡 Perlu Integrasi | Kalkulator RAB dan persentase pengerjaan berfungsi di antarmuka. |
-| **FR-014** | Unggah & Terbitkan BAST | **Must** | ✅ Selesai | ✅ Selesai | 🟡 Perlu Integrasi | Tanda tangan digital canvas aktif, BAST tampil dan siap cetak. |
-| **FR-015** | Dokumentasi progres 0%, 50%, 100% | **Must** | ✅ Selesai | ✅ Selesai | 🟢 Siap di API | Penyimpanan fisik multi-part, kompresi Intervention Image, dan dual-storage privasi aktif di API. |
-| **FR-016** | Dashboard transparansi publik | **Must** | ✅ Selesai | ✅ Selesai | 🟡 Perlu Integrasi | Open ledger dan agregat metrik berfungsi penuh di UI. |
-| **FR-017** | Notifikasi status via WhatsApp | **Must** | 🟡 Simulasi | 🟡 Simulasi | 🟡 Perlu Gateway | Frontend menampilkan modal pesan; backend memiliki HTTP scaffold Fonnte. |
-| **FR-018** | Ekspor Laporan PDF | **Must** | 🟡 Client Print | ✅ Selesai | 🟡 Perlu Integrasi | Generator server-side DomPDF aktif untuk Tanda Terima, BAST, dan Laporan SPJ APBDes. |
-| **FR-019** | Ekspor Laporan Excel/CSV | **Must** | ✅ Selesai | ✅ Selesai | 🟡 Perlu Integrasi | Streaming CSV (UTF-8 BOM) dan Excel XML SpreadsheetML aktif di API dengan alokasi memori O(1) (< 2MB RAM). |
-| **FR-020** | Log jejak audit kepatuhan (Audit Log) | **Should** | ❌ Belum Ada di UI | ✅ Selesai | 🟡 Siap di API | Model, migrasi, dan REST API query/filter audit logs aktif di `/api/admin/audit-logs`. |
-| **FR-021** | Privacy masking data warga | **Must** | ✅ Selesai | ✅ Selesai | 🟢 Siap | NIK/Nama disamarkan (`Bpk. S*****`) di antarmuka dan accessor model. |
-| **FR-022** | Antarmuka Mobile-First | **Must** | ✅ Selesai | N/A | 🟢 Siap | Desain responsif Tailwind CSS sangat baik di viewport ponsel. |
-| **FR-023** | Penyimpanan draft offline (PWA) | **Should** | 🟡 Sebagian | N/A | 🔴 Belum Ada SW | Menggunakan `localStorage`, belum ada Service Worker PWA sejati. |
-| **FR-024** | Panduan suara aksesibilitas | **Should** | ✅ Selesai | N/A | 🟢 Siap | Native Web Speech Synthesis API Bahasa Indonesia berjalan baik. |
+1. **Bukti persetujuan belum disimpan.** Formulir memiliki checkbox, tetapi tidak mengirim field persetujuan; backend tidak memiliki `consent_at`.
+2. **Penandatangan per penerusan belum dapat dipilih.** PDF membaca `letter.signatory_name` dan `letter.signatory_title` dari setting global; request penerusan tidak menerima pilihan penandatangan.
+3. **Legacy database belum dibersihkan.** Tabel lama masih ada dan kolom lama belum dijatuhkan. Semua migration yang diperiksa berstatus `Ran`; penghapusan menunggu Langkah 18 setelah backup dan keputusan atas data.
+4. **Route pengaduan/profil masih ada di luar kontrak role warga.** `POST /api/warga/pengaduan` tidak memakai middleware `role:public`, hanya menulis tipe/outcome ke audit log (bukan isi pesan), lalu mengembalikan nomor acak tanpa record pengaduan. `PUT /api/warga/profile` juga tidak memakai middleware role. Keduanya berada di grup yang hanya mensyaratkan login. Keduanya perlu keputusan; tidak diubah pada langkah dokumentasi.
+5. **Konfigurasi surat awal berupa placeholder.** Seeder mengisi format nomor surat dan kop dengan placeholder; data harus diisi sebelum menerbitkan PDF produksi. Dinas tujuan awal belum memiliki email, sehingga penerusan awal memakai `MANUAL`.
+6. **CI tidak menjalankan PHPUnit.** Workflow `.github/workflows/deploy.yml` menjalankan build frontend dan migration SQLite, tetapi tidak menjalankan `php artisan test`.
+7. **Container lama di luar Compose.** Audit terdahulu menemukan container runtime lama yang tidak tercantum pada Compose saat ini. Konfirmasi identitas dan ketergantungannya sebelum menghentikan atau menghapusnya; jangan menghapus volume/data secara spekulatif.
+8. **Worker email.** Job mempunyai `$tries = 1`, sedangkan konfigurasi Supervisor memberi `--tries=3`; untuk job ini batas class berlaku. Kegagalan SMTP ditangkap dan mengubah `email_status` menjadi `FAILED`, bukan masuk `failed_jobs`. Resend menggunakan endpoint API; rincian lengkap di [panduan deployment](./07-setup-and-deployment-guide.md).
+9. **State frontend akun.** `AuthContext` menyimpan nama dan email akun selama sesi React aktif. Token ada di `sessionStorage`; NIK, KK, alamat, telepon penerima, dan berkas tidak dimasukkan ke context tersebut. Jika larangan context global mencakup nama/email, perlu keputusan apakah metadata ini boleh dipertahankan untuk tampilan akun.
+10. **Bundle frontend yang disajikan Laravel belum sinkron dengan source.** `resources/views/spa.blade.php` masih menunjuk bundle lama di `public/assets/`; bundle tersebut memuat teks antarmuka yang tidak lagi sesuai ruang lingkup. `npm run build` hanya menghasilkan `dist/`; sebelum rilis Laravel, jalankan dan tinjau `npm run build:laravel` agar bundle dan halaman Blade diperbarui bersama.
+11. **Symlink storage publik masih dibuat saat startup.** `docker/entrypoint.sh` menjalankan `php artisan storage:link --force || true` bila `public/storage` belum ada. Tes mengonfirmasi berkas aplikasi berada di disk privat, tetapi startup tetap menautkan `storage/app/public`; verifikasi isi disk publik dan setujui perubahan kode terpisah sebelum menghapus perilaku ini.
 
----
+## Daftar siap-produksi
 
-## 2. Analisis Kesenjangan Kritis (*Critical Architectural Gaps*)
+| Item | Kondisi | Tindakan sebelum go-live |
+|---|---|---|
+| SMTP | Belum ada kredensial produksi di template | Isi `MAIL_*`; uji penerusan ke alamat dinas yang disetujui |
+| WhatsApp token | Kosong di template | Isi URL/token gateway resmi; simulasi harus nonaktif |
+| Origin frontend | `localhost:3000` untuk dev; production belum ditentukan | Tetapkan domain HTTPS dan samakan `CORS_ALLOWED_ORIGINS` |
+| Trusted proxy | Kosong di template | Isi IP/CIDR proxy aktual saja, atau tetap kosong bila tidak ada |
+| `APP_KEY` | Kosong pada template | Buat sekali, simpan aman, dan pertahankan saat deploy |
+| Retensi data | Belum diputuskan | Tetapkan masa simpan, otorisasi pemulihan, dan jadwal backup |
+| Bukti persetujuan (`consent_at`) | Belum direkam server | Putuskan kebutuhan dan implementasi sebelum mengandalkan bukti persetujuan |
+| Akun demo | Seeder membatasi demo ke `local`/`testing` | Pastikan tidak ada akun demo/import data demo pada production |
+| Backup terjadwal | Belum dikonfigurasi oleh aplikasi | Jadwalkan backup database dan storage privat, enkripsi, uji restore |
+| HTTPS | Bergantung konfigurasi server/domain | Aktifkan sertifikat TLS dan verifikasi origin/proxy |
+| Master dan surat | Dinas awal tanpa email; beberapa setting surat placeholder | Konfirmasi dinas/checklist/dokumen dan isi settings `letter.*` |
+| Legacy database | Tabel/kolom lama masih tersimpan | Backup, inventarisasi, dan setujui migration Langkah 18 |
 
-### 2.1 Kesenjangan Utama: Frontend Berjalan Mandiri (Belum Tersambung HTTP API)
-- **Kondisi Saat Ini**:
-  - Seluruh alur kerja di antarmuka React (`src/`) berjalan di atas `AppContext.jsx` yang memanfaatkan `localStorage` dan dataset bawaan `src/data/initialData.js`.
-  - Backend Laravel (`app/Http/Controllers/Api/` dan `routes/api.php`) memiliki seluruh endpoint dan logika service yang ekuivalen, namun **tidak ada pemanggilan jaringan (`fetch` atau `axios`) sama sekali dari sisi React ke endpoint `/api/*`**.
-- **Dampak**:
-  - Perubahan data yang dilakukan oleh satu pengguna (misal Kasun melakukan survei) hanya tersimpan di peramban perangkat tersebut dan **tidak terlihat oleh admin desa di komputer kantor desa**.
-- **Solusi yang Dibutuhkan**:
-  - Membangun API Client layer (menggunakan Axios atau Fetch wrapper) di direktori `src/services/apiClient.js`.
-  - Mengubah fungsi-fungsi mutasi di `AppContext.jsx` (`submitApplication`, `submitKasunSurvey`, `approveDesaFunding`, dll) menjadi pemanggilan `async/await` ke endpoint Laravel.
+## Keputusan tambahan
 
----
-
-### 2.2 Sistem Autentikasi Produksi & Manajemen Sesi (*Production Auth*)
-- **Status Implementasi (Backend Selesai ✅)**:
-  - Telah diimplementasikan endpoint `POST /api/auth/login` (verifikasi email dan password bcrypt) yang menerbitkan **Laravel Sanctum Personal Access Token**.
-  - Endpoint `POST /api/auth/logout` dan `GET /api/auth/me` untuk manajemen sesi aktif.
-  - Endpoint demo `POST /api/auth/switch-role` diperbarui untuk menerbitkan Sanctum Bearer Token yang sah.
-  - Middleware `auth:sanctum` dan `CheckUserRole.php` dipasang pada seluruh grup rute `/api/kasun/*` dan `/api/desa/*` dengan respons error 401 (Unauthenticated) dan 403 (Unauthorized Role) berformat JSON terstandar.
-  - Dokumentasi API diperbarui pada [docs/05-api-reference.md Seksi 5](05-api-reference.md).
-- **Langkah Frontend Lanjutan (Opsional)**:
-  - Halaman antarmuka login formal (`LoginView.jsx`) dan Route Guard pada React Router.
-
----
-
-### 2.3 Integrasi Gateway WhatsApp Live (*Live WhatsApp Gateway*)
-- **Kondisi Saat Ini**:
-  - Backend mengirim pesan melalui endpoint Fonnte (`config/services.php`) menggunakan token dan konfigurasi dari environment.
-  - Mode simulasi hanya untuk `local`/`testing`; pesan simulasi ditandai `QUEUED` dan tidak dilaporkan sebagai terkirim.
-  - Pengiriman live memakai `multipart/form-data` dan dianggap diterima hanya jika HTTP sukses serta respons provider menyatakan `status: true`. Kegagalan gateway dicatat dan endpoint OTP mengembalikan HTTP 502.
-  - Perangkat WhatsApp Fonnte dan token produksi tetap harus disiapkan oleh administrator deployment.
-- **Fitur yang Belum Ada**:
-  - Retry otomatis / Dead Letter Queue untuk pesan gagal.
-  - Webhook penerima balasan pesan atau status terkirim/terbaca (*Delivery Receipt Webhook*); status `SENT` berarti gateway menerima permintaan, bukan konfirmasi bahwa pesan telah dibaca.
-
----
-
-### 2.4 Penyimpanan Berkas & Pengunggahan Foto (*File & Media Storage*)
-- **Status Implementasi (Backend Selesai ✅)**:
-  - Telah diinstal pustaka `intervention/image` (v4.3) dengan driver GD murni untuk kompresi gambar sisi server (*image optimization*). Kamera smartphone beresolusi tinggi otomatis diturunkan skalanya ke dimensi maksimal 1920×1920 piksel dan dikompresi ke JPEG kualitas 82 (mereduksi ukuran berkas dari 5–10MB menjadi ~150–300KB).
-  - Layanan [`App\Services\MediaStorageService`](../app/Services/MediaStorageService.php) dibuat untuk mengelola siklus hidup berkas:
-    - **Validasi Ketat**: Membatasi ukuran berkas maksimal 10MB dan memvalidasi MIME type (`image/jpeg`, `image/png`, `image/webp`, `application/pdf`).
-    - **Arsitektur Penyimpanan Ganda (*Dual-Storage Architecture*)**:
-      - *Penyimpanan Internal* (`storage/app/internal/documents/YYYY/`): Menyimpan berkas asli beresolusi penuh. Hanya dapat diakses oleh aparatur terautentikasi (`admin`, `kasun`).
-      - *Penyimpanan Publik* (`storage/app/public/documents/YYYY/`): Khusus untuk foto dokumentasi warga (`FOTO_KONDISI_AWAL`, `FOTO_SURVEI_KASUN`, `FOTO_PROGRES_50`, `FOTO_SELESAI_100`). Terintegrasi dengan [`ImagePrivacyService`](../app/Services/ImagePrivacyService.php) dan microservice FastAPI untuk deteksi & pengaburan wajah otomatis (*automatic face blurring*) sebelum dipublikasikan ke portal transparansi desa.
-    - **Proteksi Identitas Sensitif**: Berkas bertipe `KTP_KK` dan `SURAT_KETERANGAN_DOKTER` secara mutlak dipaksa berstatus `INTERNAL_ONLY` dan tidak pernah diterbitkan salinan publiknya.
-  - Endpoint RESTful API pada [`App\Http\Controllers\Api\DocumentController`](../app/Http/Controllers/Api/DocumentController.php):
-    - `POST /api/documents/upload`: Unggah berkas fisik multi-part (dapat mandiri sebagai draf atau langsung terhubung ke tiket).
-    - `GET /api/documents`: Daftar riwayat berkas (otomatis terfilter `PUBLIC_MASKED` bagi masyarakat publik).
-    - `GET /api/documents/{id}`: Metadata detail berkas dan URL publik.
-    - `GET /api/documents/{id}/file`: Streaming/unduhan berkas fisik biner (terproteksi hak akses untuk versi asli/internal).
-    - `DELETE /api/documents/{id}`: Penghapusan dokumen dan berkas fisik dari disk (terproteksi `auth:sanctum`).
-  - Pemohon publik dapat menyertakan `document_ids` saat mengirimkan formulir tiket (`POST /api/public/applications`), dan hasil pelacakan tiket (`GET /api/public/applications/track/{ticket}`) otomatis menyertakan relasi berkas publik.
-  - Dokumentasi API lengkap diperbarui pada [docs/05-api-reference.md Seksi 7](05-api-reference.md).
-
----
-
-### 2.5 Penyamaran Wajah Otomatis (*Face Detection & Blurring*)
-- **Kondisi PRD**:
-  - [PRD Seksi 18](../PRD_SAPA-JARAK_Laravel.md) menyatakan: *Original Photo ➔ Face Detection ➔ Automatic Blur ➔ Public Version* untuk melindungi martabat dan privasi warga rentan.
-- **Status Implementasi (Selesai ✅)**:
-  - Telah diimplementasikan menggunakan microservice FastAPI (`ml_service/face_blur.py`) yang dioptimalkan khusus untuk VPS 1 vCPU (< 40MB RAM, < 35ms latensi) dengan OpenCV Haar Cascades dan elliptical Gaussian feathering.
-  - Dokumentasi lengkap tersedia di [docs/10-face-blur-privacy-service.md](10-face-blur-privacy-service.md).
-  - Backend Laravel terintegrasi melalui [`App\Services\ImagePrivacyService`](../app/Services/ImagePrivacyService.php).
-
----
-
-### 2.6 Pembuatan Laporan PDF di Sisi Server (*Server-Side PDF Engine*)
-- **Status Implementasi (Backend Selesai ✅)**:
-  - Telah diinstal paket `barryvdh/laravel-dompdf` (v3.1) yang berjalan *pure PHP* tanpa dependensi Chromium/NodeJS yang rakus memori (sangat aman untuk VPS berspesifikasi 1 vCPU / 1GB RAM, *footprint* < 15MB RAM per render).
-  - Layanan [`App\Services\PdfService`](../app/Services/PdfService.php) dibuat untuk menghasilkan berkas PDF biner dari template Blade terstruktur:
-    - `generateReceiptPdf`: Bukti Tanda Terima Pendaftaran (A4 portrait) dengan nomor tiket, kode QR verifikasi status, rincian bantuan, dan klausul persetujuan UU PDP No. 27/2022.
-    - `generateBastPdf`: Berita Acara Serah Terima (BAST) resmi (A4 portrait) dengan identitas penerima, nomor BAST, nominal alokasi APBDes, serta kolom tanda tangan para pihak (Penerima Manfaat, Kasun, Kasi Kesra, dan Kepala Desa).
-    - `generateSpjPdf`: Laporan Pertanggungjawaban Realisasi Anggaran APBDes (A4 landscape) yang menyajikan tabel rekapitulasi realisasi belanja per dusun, sisa pagu, persentase serapan, dan tanda tangan legalitas Pemdes.
-  - Tiga endpoint HTTP unduh PDF biner aktif:
-    - `GET /api/public/applications/{ticket}/pdf` (Publik / Tanpa autentikasi agar warga dapat langsung mengunduh bukti tiket).
-    - `GET /api/desa/applications/{id}/bast/pdf` (Terproteksi `auth:sanctum`, hak akses: `admin`).
-    - `GET /api/desa/reports/spj/pdf` (Terproteksi `auth:sanctum`, hak akses: `admin`).
-  - Dokumentasi API lengkap diperbarui pada [docs/05-api-reference.md Seksi 2.5, 4.6, dan 4.7](05-api-reference.md).
-
----
-
-### 2.7 Kemampuan Offline PWA & Service Worker (*Offline Sync*)
-- **Kondisi Saat Ini**:
-  - Aplikasi memiliki mode hemat kuota (*Low-Bandwidth Mode*), namun belum memiliki file `service-worker.js` atau Web App Manifest (`manifest.json`) untuk instalasi aplikasi layar utama (*Add to Home Screen*).
-- **Fitur yang Belum Ada**:
-  - Penyimpanan antrean formulir survei Kasun ke IndexedDB saat berada di wilayah tanpa sinyal internet.
-  - Sinkronisasi otomatis (*background sync*) saat perangkat kembali terhubung ke jaringan internet.
-
----
-
-### 2.8 Pengujian Otomatis (*Automated Testing Suite*)
-- **Status Implementasi (Backend Selesai & Terverifikasi ✅)**:
-  - File konfigurasi [`phpunit.xml`](../phpunit.xml) dan test runner PHPUnit 11 aktif menggunakan basis data SQLite *In-Memory* (`:memory:`) dengan isolasi transaksi penuh via `RefreshDatabase` (eksekusi cepat $< 2$ detik).
-  - **Rangkaian Pengujian Unit (`tests/Unit/`)**:
-    - [`ExportServiceTest.php`](../tests/Unit/ExportServiceTest.php): 6 skenario pengujian unit yang memverifikasi pembentukan UTF-8 BOM `\xEF\xBB\xBF`, pemformatan preservasi 16 digit NIK/KK sebagai formula teks string `="3506..."`, kustomisasi delimiter titik-koma (`;`), struktur valid XML SpreadsheetML (`<Workbook>`, `<Worksheet>`, styling header, dan format Currency), integritas unmasked master register aparatur desa, aturan privasi sensor warga, serta isolasi antrean survei per wilayah kasun.
-  - **Rangkaian Pengujian Fitur (`tests/Feature/`)**:
-    - [`ExportApiTest.php`](../tests/Feature/ExportApiTest.php): 8 skenario pengujian HTTP integration yang memvalidasi header MIME (`text/csv; charset=UTF-8` dan `application/vnd.ms-excel; charset=UTF-8`), proteksi otentikasi Sanctum (penolakan 401 Unauthorized tanpa token), otorisasi peran (Kades vs Kasun), serta seluruh endpoint unduh publik dan kedinasan.
-    - [`ScoringApiTest.php`](../tests/Feature/ScoringApiTest.php): Skenario pengujian simulasi scoring kelayakan RTLH dan Disabilitas.
-  - **Hasil Eksekusi**: 14 tests, 73 assertions lulus 100% (`OK (14 tests, 73 assertions)`).
-  - Dokumentasi teknis terperinci dicatat pada [docs/13-automated-testing-and-export-suite.md](13-automated-testing-and-export-suite.md).
-- **Pengembangan Pengujian Lanjutan (Opsional)**:
-  - Feature test alur pengajuan tiket publik dan simulasi OTP (`ApplicationSubmissionTest.php`).
-  - Frontend unit test (Vitest) atau E2E (Playwright / Cypress).
-
----
-
-### 2.9 Panel Pengaturan Administrasi Desa (*Admin Settings Panel*)
-- **Status Implementasi (Backend Selesai ✅)**:
-  - Telah diimplementasikan pengendali administrasi terpadu [`App\Http\Controllers\Api\AdminController`](../app/Http/Controllers/Api/AdminController.php) yang dilindungi oleh middleware `auth:sanctum` dan `role:admin`.
-  - **Fitur Utama yang Diselesaikan**:
-    1. **Manajemen Aparatur Desa (`/api/admin/users`)**:
-       - Operasi CRUD penuh untuk akun pamong desa (`admin`, `kasun`, `public`).
-       - Validasi keunikan email & nomor telepon, enkripsi password bcrypt (`Hash::make`), penugasan wilayah dusun (*hamlet binding*), proteksi larangan menghapus akun sendiri (*self-deletion prevention*), serta pencatatan otomatis ke `audit_logs` (`USER_CREATED`, `USER_UPDATED`, `USER_DELETED`).
-    2. **Manajemen Wilayah Dusun (`/api/admin/hamlets`)**:
-       - Pengelolaan 5 dusun resmi (Kalasan, Sagi, Jarak Lor, Jarak Kidul, Simbar) beserta nama dan nomor kontak Kepala Dusun.
-       - Proteksi integritas referensial: dusun yang memiliki arsip pengajuan aktif tidak dapat dihapus sembarangan.
-    3. **Pengaturan Konfigurasi Sistem & Profil Desa (`/api/admin/settings`)**:
-       - Tabel database dinamis `settings` (`key`, `value`, `group`, `type`, `description`) dengan model [`App\Models\Setting`](../app/Models/Setting.php) yang mendukung *type-casting* otomatis (string, integer, boolean, json).
-       - Seeder bawaan [`SettingSeeder`](../database/seeders/SettingSeeder.php) yang memuat konfigurasi profil Desa Jarak, koordinat kantor, tahun anggaran aktif, dan preferensi notifikasi WhatsApp.
-    4. **Mesin Penyesuaian Bobot Scoring Dinamis (*Dynamic Scoring Weights*)**:
-       - Layanan [`App\Services\ScoringService`](../app/Services/ScoringService.php) kini membaca bobot kriteria RTLH (`scoring.rtlh_weights`) dan Disabilitas (`scoring.disability_weights`) secara dinamis langsung dari database dengan fallback aman ke nilai default (25% per komponen RTLH).
-       - Admin desa dapat memperbarui bobot scoring kapan saja via `PUT /api/admin/settings` tanpa perlu redeploy atau mengedit kode sumber.
-    5. **Pengawasan Log Jejak Audit (*Audit Log Viewer* FR-020)**:
-       - Endpoint `GET /api/admin/audit-logs` dilengkapi filter lengkap: tindakan (`action`), nama aktor, ID pengguna, tipe entitas, rentang tanggal (`date_from` - `date_to`), dan pencarian teks.
-       - Menyertakan ringkasan agregat telemetri: total log, log hari ini, dan aksi paling sering dilakukan.
-       - Endpoint detail `GET /api/admin/audit-logs/{id}` menampilkan perbandingan nilai sebelum dan sesudah mutasi (*old vs new values*).
-  - Rangkaian pengujian fitur [`tests/Feature/AdminApiTest.php`](../tests/Feature/AdminApiTest.php) mencakup 13 skenario uji dengan 87 assertions lulus 100%.
-  - Dokumentasi API lengkap dicatat pada [docs/05-api-reference.md Seksi 8](05-api-reference.md).
-
----
-
-### 2.10 Mesin Ekspor Dokumen Excel & CSV Sisi Server (*Server-Side Spreadsheet & CSV Engine*)
-- **Status Implementasi (Backend Selesai ✅)**:
-  - Dirancang khusus agar **aman dan optimal untuk VPS spesifikasi 1 vCPU / 1GB RAM**: menggunakan arsitektur *streaming chunked response* (`Symfony\Component\HttpFoundation\StreamedResponse` dan Eloquent `cursor()`) dengan alokasi memori **$O(1)$ (< 2MB RAM)** tanpa pembengkakan memori akibat pustaka spreadsheet berat seperti PhpSpreadsheet.
-  - Layanan [`App\Services\ExportService`](../app/Services/ExportService.php) mendukung dua format ekspor:
-    1. **Format CSV Streaming RFC 4180**:
-       - Dilengkapi dengan *UTF-8 Byte Order Mark (BOM)* `\xEF\xBB\xBF` di baris pertama agar Microsoft Excel, LibreOffice Calc, dan Google Sheets mendeteksi encoding karakter secara otomatis tanpa teks rusak (*garbled text*).
-       - Mendukung kustomisasi pemisah kolom (koma `,` bawaan atau titik-koma `;` untuk locale Windows Excel Indonesia via query param `?delimiter=;`).
-       - Mempertahankan integritas 16 digit NIK/KK agar tidak terkonversi menjadi format ilmiah (*scientific notation*, misalnya `3.50612E+15`) melalui pemformatan formula teks string `= "3506..."`.
-    2. **Format Excel XML Spreadsheet (SpreadsheetML)**:
-       - Format native XML Spreadsheet 2003 yang dapat langsung dibuka oleh Microsoft Excel, LibreOffice, dan Google Sheets.
-       - Menyertakan *styling* korporat: header biru tua tebal, kolom rata tengah, pemformatan mata uang numerik (`Rp #,##0`), dan baris total kalkulasi bawah bergaris ganda.
-  - Endpoint HTTP Ekspor Aktif:
-    - `GET /api/desa/reports/spj/export` (Ekspor realisasi APBDes tuntas, filter `?year=...&hamlet_id=...&format=csv|excel`).
-    - `GET /api/desa/reports/spj/excel` (Shortcut ekspor SPJ format Excel `.xls`).
-    - `GET /api/desa/reports/spj/csv` (Shortcut ekspor SPJ format CSV `.csv`).
-    - `GET /api/desa/reports/beneficiaries/export` (Ekspor master register penerima bansos internal aparatur desa, filter `?status=...&assistance_type=...`).
-    - `GET /api/public/transparency/export` (Ekspor open data transparansi publik berstatus anonim/sensor privasi UU PDP No. 27/2022).
-    - `GET /api/kasun/reports/export` (Ekspor antrean survei lapangan Kepala Dusun terisolir per wilayah kasun).
-  - Dokumentasi API lengkap dicatat pada [docs/05-api-reference.md](05-api-reference.md).
-
+- Tetapkan kebijakan retensi dan siapa yang boleh memulihkan/menghapus soft-deleted application.
+- Tentukan apakah akan menambahkan penyimpanan `consent_at` dan pemilihan penandatangan per penerusan.
+- Putuskan penghapusan route pengaduan.
+- Cadangkan database/storage privat, periksa data legacy, lalu rencanakan migration Langkah 18.
+- Isi SMTP, WhatsApp, origin frontend, trusted proxy, APP_KEY, data dinas, checklist, syarat dokumen, serta settings surat.
+- Pastikan tidak ada akun demo, backup terjadwal/enkripsi, domain HTTPS, dan pemantauan worker sebelum go-live.
